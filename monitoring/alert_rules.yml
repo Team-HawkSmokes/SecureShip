@@ -1,0 +1,33 @@
+groups:
+  - name: secureship
+    rules:
+      # Scenario 4.5: a replica crashes and Prometheus can't scrape it for 30s.
+      - alert: ServiceDown
+        expr: up{job!="prometheus"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} ({{ $labels.job }}) for 30 seconds."
+
+      # Both event replicas down = real outage, not just a failover.
+      - alert: EventServiceOutage
+        expr: sum(up{job="event"}) == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "All event service replicas are down"
+
+      # Works once services export http_requests_total with a status label
+      # (the stub does; tell the SEs to keep that metric name).
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[1m]))
+            / sum by (service) (rate(http_requests_total[1m])) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}: more than 5% of requests are failing"

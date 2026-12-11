@@ -1,0 +1,77 @@
+# NOT ACTIVE YET: deploy to a cloud VM over SSH.
+# The team currently deploys to a local machine (deploy.yml). If you get a
+# cloud VM later, add the workflow_run trigger below back and disable deploy.yml.
+# Owner: DevOps.
+#
+# Rollback: Actions tab -> Deploy -> "Run workflow" -> enter an older commit SHA.
+#
+# Repository secrets needed (Settings -> Secrets and variables -> Actions):
+#   VM_HOST          public IP or hostname of the VM
+#   VM_USER          deploy user on the VM (e.g. "deploy")
+#   VM_SSH_KEY       private key for that user (the public half goes on the VM)
+#   VM_KNOWN_HOSTS   output of: ssh-keyscan -H <VM_HOST>
+#   GHCR_READ_TOKEN  PAT with read:packages, so the VM can pull images
+#                    (not needed if the packages are public)
+
+name: Deploy (cloud VM)
+
+on:
+  # workflow_run:
+  #   workflows: [CI]
+  #   types: [completed]
+  #   branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag (commit SHA) to deploy. Use an older one to roll back."
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_sha }}
+      DEPLOY_DIR: /opt/secureship
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.VM_SSH_KEY }}"     > ~/.ssh/id_ed25519
+          echo "${{ secrets.VM_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+
+      # Copy only what the VM needs. The real .env lives on the VM and is never copied.
+      - name: Upload config to VM
+        run: |
+          rsync -az --delete --relative \
+            docker-compose.yml gateway/nginx.conf monitoring/ scripts/ \
+            "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}:$DEPLOY_DIR/"
+
+      - name: Rolling deploy
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          ssh "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" \
+            "cd $DEPLOY_DIR && \
+             echo '${{ secrets.GHCR_READ_TOKEN }}' | docker login ghcr.io -u '${{ github.repository_owner }}' --password-stdin >/dev/null 2>&1 || true; \
+             REGISTRY=ghcr.io/$OWNER ./scripts/rolling-deploy.sh '$TAG'"
+
+      - name: Smoke test through the gateway
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsSkL "http://${{ secrets.VM_HOST }}/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::Smoke test failed after deploy of $TAG"; exit 1

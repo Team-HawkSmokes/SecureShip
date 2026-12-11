@@ -1,0 +1,23 @@
+# Where alerts go. Until the team picks a channel, alerts are only visible
+# in the Alertmanager and Prometheus UIs (the "null" receiver).
+#
+# To send them to Discord (or Slack), uncomment the receiver below. Keep the
+# webhook URL OUT of git: put it in a file on the VM and mount it read-only,
+# e.g. ./secrets/discord_webhook -> /etc/alertmanager/secrets/discord_webhook
+
+route:
+  receiver: "null"
+  group_by: [alertname, instance]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+  # routes:
+  #   - receiver: team-discord
+  #     matchers: [severity=~"critical|warning"]
+
+receivers:
+  - name: "null"
+  # - name: team-discord
+  #   discord_configs:
+  #     - webhook_url_file: /etc/alertmanager/secrets/discord_webhook
+  #       send_resolved: true

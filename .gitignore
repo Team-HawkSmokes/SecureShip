@@ -1,0 +1,24 @@
+# Secrets
+.env
+*.pem
+*.key
+gateway/certs/*
+!gateway/certs/.gitkeep
+monitoring/secrets/
+
+# Deploy state on the VM
+.deployed_tag
+
+# Language leftovers (both options, until one is chosen)
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+coverage/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

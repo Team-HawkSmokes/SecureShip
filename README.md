@@ -1,0 +1,122 @@
+# SecureShip
+
+A small event-ticketing app wrapped in real-world delivery infrastructure:
+CI/CD, security gates, an Nginx gateway, segmented networks, monitoring and
+self-healing containers. See `docs/` for the project guide.
+
+## Run it locally
+
+Needs Docker with Compose v2.
+
+```bash
+cp .env.example .env      # then change the passwords
+make up                   # or: docker compose up -d --build
+make ps                   # every service should say (healthy)
+```
+
+- App: http://localhost (set `HTTP_PORT=8080` in `.env` if port 80 is taken)
+- Grafana: http://localhost/grafana/ (login from `.env`)
+- Try failover: `docker compose stop event-1`, then `curl -i http://localhost/api/events` — the `X-Served-By` header shows event-2 answering.
+- Try self-healing: `make recovery`
+
+## Current status: skeleton
+
+Backend: **Node.js 22 + Express 5** (decided on day 1).
+
+`auth-service/` and `event-service/` are Express skeletons with `/health`,
+`/metrics` (prom-client), the standard error format, graceful shutdown and
+tests (`npm test`, Node's built-in runner). The event service returns mock data
+from the API contract. `frontend/` is a placeholder page served by an
+unprivileged nginx on port 3000, shaped like the final React + Vite image.
+
+Each owner builds on these and keeps these rules:
+
+| Rule | Why |
+|---|---|
+| Same port (auth 8000, event 8080, frontend 3000) | nginx, Prometheus and compose expect it |
+| `GET /health` returns 200 `{"status":"ok"}` | Docker health checks and the rolling deploy wait on it |
+| Keep `src/metrics.js` and the `http_requests_total` metric | dashboards and the error-rate alert |
+| Keep the SIGTERM handler in `src/server.js` | in-flight requests finish during a rolling deploy |
+| Commit `package-lock.json`, then switch the Dockerfile to `npm ci --omit=dev` | reproducible builds, and Trivy scans exact versions |
+| Run as the `node` user (already set) | security |
+
+Work on a service without Docker: `cd event-service && npm install && npm run dev`.
+
+## Layout and owners
+
+```
+auth-service/        SE #1
+event-service/       SE #2 (+ SE #3 cache/tickets)
+frontend/            UI/UX
+gateway/             Network (Suvethika)    nginx.conf (placeholder now), certs/ never committed
+monitoring/          DevOps                 Prometheus, alert rules, Alertmanager, Grafana dashboards
+security/            Security (Navod)       threat model, scan reports, ZAP config
+loadtest/            DevOps                 k6 downtime test, recovery-time script
+scripts/             DevOps                 rolling-deploy.sh, vm-setup.sh (for a cloud VM later)
+.github/workflows/   DevOps + Navod
+docker-compose.yml   DevOps + Suvethika
+```
+
+## Pipeline
+
+`ci.yml` on every PR and push to main:
+Semgrep + secret scan → per service: tests → build → **Trivy (CRITICAL fails the build)** → push to GHCR (main only).
+
+`deploy.yml` after CI passes on main runs **on the demo laptop** (self-hosted runner):
+copy config to the deploy folder → `scripts/rolling-deploy.sh <sha>`:
+frontend, auth, then event-2, wait healthy, then event-1. A failed health check rolls everything back to the last good tag.
+**Manual rollback:** Actions → Deploy → Run workflow → older commit SHA.
+
+Note: auth and frontend have one replica each, so they blip for a few seconds during a deploy.
+Only the event service is zero-downtime, which matches the guide.
+
+`deploy-vm.yml` is the same deploy over SSH to a cloud VM. It is parked (manual trigger only) until the team has one.
+
+### GitHub setup checklist
+
+- [ ] Create the repo (**private** is strongly recommended, see the runner note below) and push this skeleton to `main`
+- [ ] Branch protection on `main`: require a PR, 1 review, passing CI checks
+- [ ] Settings → Actions → General → "Require approval for all outside collaborators" for fork PRs
+- [ ] Register the self-hosted runner (next section)
+- [ ] If the repo is under an **organization**, gitleaks-action needs a free `GITLEAKS_LICENSE` secret (gitleaks.io)
+
+## Local deployment (no cloud VM)
+
+The guide allows "one cloud VM (or a local machine)". We use one team laptop as
+the "server". Pick the laptop that will be used for the demo.
+
+**Requirements:** Linux, macOS, or Windows with WSL2 (run everything inside WSL),
+Docker with Compose v2, `rsync` and `curl`.
+
+1. On GitHub: repo → Settings → Actions → Runners → **New self-hosted runner**, and follow the commands it shows.
+   When `./config.sh` asks for labels, enter `secureship-demo`.
+2. Run it as a service so it survives reboots: `sudo ./svc.sh install && sudo ./svc.sh start`
+   (macOS: `./svc.sh install && ./svc.sh start`). The runner's user must be in the `docker` group.
+3. Create the deploy folder and its real `.env`:
+   ```bash
+   mkdir -p ~/secureship-deploy/gateway/certs
+   cp .env.example ~/secureship-deploy/.env    # then set real passwords
+   ```
+4. Merge something to `main`. CI builds and pushes the images, then Deploy runs on the laptop.
+   Open http://localhost (or `http://<laptop-LAN-IP>` from a teammate's machine on the same Wi-Fi).
+
+**Why this is safe:** the runner opens an outbound connection to GitHub, so the laptop needs no public IP, open ports or SSH.
+
+**Runner security note:** a self-hosted runner executes workflow code on that laptop.
+Keep the repo private, or at least require approval for fork PRs, so nobody outside the team can run code on it.
+
+**Demo tip:** the laptop must be on and online for deploys to happen. If you want a public URL later,
+a tunnel (e.g. Cloudflare Tunnel) in front of nginx works without opening ports.
+
+## Cloud VM (later, optional)
+
+If a cloud VM turns up: run `scripts/vm-setup.sh` on it, add the secrets listed at the top of
+`deploy-vm.yml`, re-enable its `workflow_run` trigger and remove the one in `deploy.yml`.
+
+## Things worth knowing
+
+- **Only nginx publishes ports.** `internal_net` is `internal: true`, so app containers have no route to the internet at all. Alertmanager also joins `egress_net` because it has to reach Discord/Slack.
+- **Container IPs change on redeploy.** nginx re-resolves names through Docker DNS (`resolver 127.0.0.11`), and the deploy script reloads nginx after each service as a backup.
+- **Docker bypasses host firewalls (ufw)** for published ports. Only nginx publishes anything, so that's fine, but say so in the security report.
+- **TLS locally** uses a self-signed certificate in `gateway/certs/` (Suvethika). Browsers will warn; that is expected without a real domain.
+- Event replicas have a 256 MB memory limit so the OOM crash scenario (exit 137) is realistic.

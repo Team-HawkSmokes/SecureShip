@@ -1,0 +1,74 @@
+# Deploy to the team's local demo machine after CI succeeds on main.
+# Owner: DevOps.
+#
+# How it works without a cloud VM: the demo laptop runs a GitHub Actions
+# "self-hosted runner". It connects OUT to GitHub, so it needs no public IP,
+# no SSH and no open ports. When CI passes, this job runs on that laptop and
+# does the rolling deploy with the images CI pushed to GHCR.
+#
+# Setup: see "Local deployment" in README.md.
+# Rollback: Actions -> Deploy -> "Run workflow" -> enter an older commit SHA.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag (commit SHA) to deploy. Use an older one to roll back."
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-local
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # Only the runner registered with the "secureship-demo" label picks this up.
+    runs-on: [self-hosted, secureship-demo]
+    env:
+      TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_sha }}
+      # Fixed folder outside the runner's workspace, so the real .env and the
+      # deploy state survive between runs. Create it once with the .env inside.
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '~/secureship-deploy' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Copy config to the deploy folder
+        run: |
+          DIR="${DEPLOY_DIR/#\~/$HOME}"
+          test -f "$DIR/.env" || { echo "::error::$DIR/.env is missing (copy .env.example and fill it in)"; exit 1; }
+          rsync -a --delete --relative docker-compose.yml gateway/nginx.conf monitoring/ scripts/ "$DIR/"
+          echo "DIR=$DIR" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Rolling deploy
+        run: |
+          cd "$DIR"
+          REGISTRY="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" ./scripts/rolling-deploy.sh "$TAG"
+
+      - name: Smoke test through the gateway
+        run: |
+          PORT="$(grep -E '^HTTP_PORT=' "$DIR/.env" | cut -d= -f2)"; PORT="${PORT:-80}"
+          for i in $(seq 1 10); do
+            if curl -fsSkL "http://localhost:$PORT/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::Smoke test failed after deploy of $TAG"; exit 1
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
