@@ -42,7 +42,7 @@ jobs:
       TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_sha }}
       DEPLOY_DIR: /opt/secureship
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 

@@ -41,7 +41,7 @@ jobs:
       # deploy state survive between runs. Create it once with the .env inside.
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '~/secureship-deploy' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
