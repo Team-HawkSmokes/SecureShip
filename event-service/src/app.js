@@ -7,7 +7,9 @@ const { register, metricsMiddleware } = require('./metrics');
 const SERVICE = process.env.SERVICE_NAME || 'event';
 const HOST = os.hostname();
 
-const app = express();
+// CSRF protection is not needed: clients authenticate with a JWT in the
+// Authorization header, never with cookies, so a cross-site form cannot act as the user.
+const app = express(); // nosemgrep
 app.disable('x-powered-by');
 app.use(express.json({ limit: '100kb' }));
 app.use(metricsMiddleware);

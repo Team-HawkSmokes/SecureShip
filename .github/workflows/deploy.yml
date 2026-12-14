@@ -41,9 +41,9 @@ jobs:
       # deploy state survive between runs. Create it once with the .env inside.
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '~/secureship-deploy' }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        # Checks out main itself (trusted config), not the triggering run's code.
+        # The image tag deployed is still the CI run's commit SHA (env.TAG).
 
       - name: Copy config to the deploy folder
         run: |

@@ -5,8 +5,8 @@
 # Push to main:  same, then push images tagged with the commit SHA and "latest".
 #                deploy.yml picks it up after this workflow succeeds.
 #
-# Tip: once things work, pin third-party actions to a full commit SHA
-# instead of a tag (supply-chain safety, a good point for the security report).
+# All actions are pinned to a full commit SHA (supply-chain safety); the
+# comment after each pin names the release it points to.
 
 name: CI
 
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     container: semgrep/semgrep
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: semgrep scan --config auto --error
 
   # SECURITY: stop secrets (passwords, keys, .env) from reaching git.
@@ -39,11 +39,16 @@ jobs:
     name: Secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { fetch-depth: 0 }
-      - uses: gitleaks/gitleaks-action@v2
+      # Runs the gitleaks CLI directly. The gitleaks GitHub Action needs a paid/
+      # registered licence for organization repos; the CLI is free (MIT).
+      - name: Run gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.21.2
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --redact --verbose --exit-code 1 .
 
   build:
     name: ${{ matrix.service }}
@@ -60,13 +65,13 @@ jobs:
           - { service: event,    path: event-service }
           - { service: frontend, path: frontend }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       # Registry names must be lowercase, GitHub usernames may not be.
       - name: Image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/secureship-${{ matrix.service }}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
 
@@ -77,10 +82,10 @@ jobs:
           if [ -x ./ci-test.sh ]; then ./ci-test.sh
           else echo "::warning::No ci-test.sh in ${{ matrix.path }} yet, skipping tests"; fi
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build image (not pushed yet)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.path }}
           load: true
@@ -91,7 +96,7 @@ jobs:
       # SECURITY: scenario 4.3. A CRITICAL CVE with a fix available fails the
       # job, so the push and the deploy never happen.
       - name: Trivy image scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           severity: CRITICAL
@@ -101,7 +106,7 @@ jobs:
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -119,7 +124,7 @@ jobs:
     name: Config check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: docker compose config
         run: cp .env.example .env && docker compose config --quiet
       - name: nginx -t
@@ -127,4 +132,4 @@ jobs:
           docker run --rm -v "$PWD/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
             --add-host event-1:127.0.0.1 --add-host event-2:127.0.0.1 \
             --add-host frontend:127.0.0.1 --add-host auth:127.0.0.1 --add-host grafana:127.0.0.1 \
-            nginx:1.27-alpine nginx -t
+            nginx:stable-alpine nginx -t
