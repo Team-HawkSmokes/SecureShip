@@ -10,59 +10,95 @@
   Run from the repo root:
       powershell -ExecutionPolicy Bypass -File docs\planning\create-project-board.ps1
 
-  Run it once. Running it again creates a second, separate project.
+  Safe to run again: it reuses the existing project and fields, and skips
+  tasks that are already on the board.
 #>
 $ErrorActionPreference = 'Stop'
 $Owner = 'Team-HawkSmokes'
 $Repo  = 'Team-HawkSmokes/SecureShip'
+$Title = 'SecureShip'
 $Csv   = Join-Path $PSScriptRoot 'tasks.csv'
 
-function Gh-Json { param([string[]]$GhArgs)
-    $out = & gh @GhArgs
+# Call gh.exe explicitly: PowerShell names are case-insensitive, so a helper
+# named "Gh" would otherwise call itself.
+$GhExe = (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $GhExe) {
+    $GhExe = @("$env:ProgramFiles\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe") |
+             Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $GhExe) { throw 'GitHub CLI (gh) not found. Run: where.exe gh  and tell Claude the path.' }
+Write-Host "Using $GhExe"
+
+function Invoke-GhJson { param([string[]]$GhArgs)
+    $out = & $GhExe @GhArgs
     if ($LASTEXITCODE -ne 0) { throw "gh $($GhArgs -join ' ') failed" }
     return ($out | Out-String | ConvertFrom-Json)
 }
-function Gh { param([string[]]$GhArgs)
-    & gh @GhArgs | Out-Null
+function Invoke-Gh { param([string[]]$GhArgs)
+    & $GhExe @GhArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "gh $($GhArgs -join ' ') failed" }
 }
 
-Write-Host 'Creating project...'
-$proj = Gh-Json @('project','create','--owner',$Owner,'--title','SecureShip','--format','json')
+# ---- Project: reuse it if it already exists
+$proj = (Invoke-GhJson @('project','list','--owner',$Owner,'--format','json','--limit','100')).projects |
+        Where-Object { $_.title -eq $Title -and -not $_.closed } | Select-Object -First 1
+if ($proj) { Write-Host "Using existing project #$($proj.number)" }
+else {
+    Write-Host 'Creating project...'
+    $proj = Invoke-GhJson @('project','create','--owner',$Owner,'--title',$Title,'--format','json')
+}
 $num = [string]$proj.number
-Gh @('project','link',$num,'--owner',$Owner,'--repo',$Repo)
+# Link the project to the repo (fails harmlessly if it is already linked).
+$ErrorActionPreference = 'Continue'
+& $GhExe project link $num --owner $Owner --repo $Repo *> $null
+$ErrorActionPreference = 'Stop'
 
-Write-Host 'Adding fields...'
-Gh @('project','field-create',$num,'--owner',$Owner,'--name','Owner','--data-type','SINGLE_SELECT','--single-select-options','Dulieka,Dumidu,Suvethi,Navod,Megha,Sandeep,All')
-Gh @('project','field-create',$num,'--owner',$Owner,'--name','Priority','--data-type','SINGLE_SELECT','--single-select-options','Must,Should,Could')
-Gh @('project','field-create',$num,'--owner',$Owner,'--name','Due date','--data-type','DATE')
-Gh @('project','field-create',$num,'--owner',$Owner,'--name','Task ID','--data-type','TEXT')
-Gh @('project','field-create',$num,'--owner',$Owner,'--name','Support','--data-type','TEXT')
-
-$fields = (Gh-Json @('project','field-list',$num,'--owner',$Owner,'--format','json','--limit','50')).fields
-function Field($name) { $fields | Where-Object { $_.name -eq $name } | Select-Object -First 1 }
-function Opt($field, $name) { ($field.options | Where-Object { $_.name -eq $name } | Select-Object -First 1).id }
-$fStatus = Field 'Status'; $fOwner = Field 'Owner'; $fPri = Field 'Priority'
-$fDue = Field 'Due date'; $fId = Field 'Task ID'; $fSup = Field 'Support'
+# ---- Fields: create only the ones that are missing
+function Get-Fields { (Invoke-GhJson @('project','field-list',$num,'--owner',$Owner,'--format','json','--limit','50')).fields }
+$fields = Get-Fields
+$wanted = @(
+    @{ name='Owner';    args=@('--data-type','SINGLE_SELECT','--single-select-options','Dulieka,Dumidu,Suvethi,Navod,Megha,Sandeep,All') },
+    @{ name='Priority'; args=@('--data-type','SINGLE_SELECT','--single-select-options','Must,Should,Could') },
+    @{ name='Due date'; args=@('--data-type','DATE') },
+    @{ name='Task ID';  args=@('--data-type','TEXT') },
+    @{ name='Support';  args=@('--data-type','TEXT') }
+)
+foreach ($w in $wanted) {
+    if (-not ($fields | Where-Object { $_.name -eq $w.name })) {
+        Write-Host "Adding field $($w.name)"
+        Invoke-Gh (@('project','field-create',$num,'--owner',$Owner,'--name',$w.name) + $w.args)
+    }
+}
+$fields = Get-Fields
+function Find-Field($name) { $fields | Where-Object { $_.name -eq $name } | Select-Object -First 1 }
+function Find-Option($field, $name) { ($field.options | Where-Object { $_.name -eq $name } | Select-Object -First 1).id }
+$fStatus = Find-Field 'Status'; $fOwner = Find-Field 'Owner'; $fPri = Find-Field 'Priority'
+$fDue = Find-Field 'Due date'; $fId = Find-Field 'Task ID'; $fSup = Find-Field 'Support'
 # The built-in Status field has Todo / In Progress / Done.
 $statusMap = @{ 'To do'='Todo'; 'In progress'='In Progress'; 'In review'='In Progress'; 'Blocked'='Todo'; 'Done'='Done' }
 
+# ---- Items: skip tasks already on the board (matched by "[ID]" in the title)
+$existing = @((Invoke-GhJson @('project','item-list',$num,'--owner',$Owner,'--format','json','--limit','500')).items |
+              ForEach-Object { if ($_.title -match '^\[([A-Z]+-\d+)\]') { $Matches[1] } })
+
 $rows = Import-Csv -Path $Csv -Encoding UTF8
-$i = 0
+$i = 0; $added = 0
 foreach ($r in $rows) {
     $i++
+    if ($existing -contains $r.ID) { Write-Host ("[{0}/{1}] {2} already on the board, skipped" -f $i, $rows.Count, $r.ID); continue }
     Write-Host ("[{0}/{1}] {2}" -f $i, $rows.Count, $r.ID)
     $body = "**Done when:** $($r.DoneWhen)`n`n**Requirements:** $($r.Requirements)"
     if ($r.DependsOn) { $body += "`n`n**Depends on:** $($r.DependsOn)" }
     $body += "`n`n**Due:** day $($r.DueDay) ($($r.DueDate))"
-    $item = Gh-Json @('project','item-create',$num,'--owner',$Owner,'--title',"[$($r.ID)] $($r.Task)",'--body',$body,'--format','json')
+    $item = Invoke-GhJson @('project','item-create',$num,'--owner',$Owner,'--title',"[$($r.ID)] $($r.Task)",'--body',$body,'--format','json')
     $base = @('project','item-edit','--id',$item.id,'--project-id',$proj.id)
-    Gh ($base + @('--field-id',$fStatus.id,'--single-select-option-id',(Opt $fStatus $statusMap[$r.Status])))
-    Gh ($base + @('--field-id',$fOwner.id,'--single-select-option-id',(Opt $fOwner $r.Owner)))
-    Gh ($base + @('--field-id',$fPri.id,'--single-select-option-id',(Opt $fPri $r.Priority)))
-    Gh ($base + @('--field-id',$fDue.id,'--date',$r.DueDate))
-    Gh ($base + @('--field-id',$fId.id,'--text',$r.ID))
-    if ($r.Support) { Gh ($base + @('--field-id',$fSup.id,'--text',$r.Support)) }
+    Invoke-Gh ($base + @('--field-id',$fStatus.id,'--single-select-option-id',(Find-Option $fStatus $statusMap[$r.Status])))
+    Invoke-Gh ($base + @('--field-id',$fOwner.id,'--single-select-option-id',(Find-Option $fOwner $r.Owner)))
+    Invoke-Gh ($base + @('--field-id',$fPri.id,'--single-select-option-id',(Find-Option $fPri $r.Priority)))
+    Invoke-Gh ($base + @('--field-id',$fDue.id,'--date',$r.DueDate))
+    Invoke-Gh ($base + @('--field-id',$fId.id,'--text',$r.ID))
+    if ($r.Support) { Invoke-Gh ($base + @('--field-id',$fSup.id,'--text',$r.Support)) }
+    $added++
 }
 Write-Host ''
-Write-Host "Done: $($rows.Count) tasks added. Open: $($proj.url)"
+Write-Host "Done: $added tasks added ($($rows.Count) in the file). Open: $($proj.url)"
