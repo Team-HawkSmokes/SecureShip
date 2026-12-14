@@ -2,7 +2,7 @@
   "uid": "secureship-overview",
   "title": "SecureShip overview",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-30m",
@@ -34,7 +34,7 @@
             "uid": "prometheus"
           },
           "expr": "up{job!=\"prometheus\"}",
-          "legendFormat": "{{replica}}{{service}}"
+          "legendFormat": "{{name}}"
         }
       ],
       "fieldConfig": {
@@ -45,15 +45,20 @@
               "options": {
                 "0": {
                   "text": "DOWN",
-                  "color": "red"
+                  "color": "red",
+                  "index": 0
                 },
                 "1": {
                   "text": "UP",
-                  "color": "green"
+                  "color": "green",
+                  "index": 1
                 }
               }
             }
           ],
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -67,17 +72,23 @@
               }
             ]
           }
-        }
+        },
+        "overrides": []
       },
       "options": {
         "colorMode": "background",
         "graphMode": "none",
-        "textMode": "value_and_name"
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
     },
     {
       "id": 2,
-      "title": "Up over time (crash + recovery shows here)",
+      "title": "Up over time (a crash and its recovery show here)",
       "type": "state-timeline",
       "datasource": {
         "type": "prometheus",
@@ -97,7 +108,7 @@
             "uid": "prometheus"
           },
           "expr": "up{job!=\"prometheus\"}",
-          "legendFormat": "{{instance}}"
+          "legendFormat": "{{name}}"
         }
       ],
       "fieldConfig": {
@@ -108,15 +119,20 @@
               "options": {
                 "0": {
                   "text": "DOWN",
-                  "color": "red"
+                  "color": "red",
+                  "index": 0
                 },
                 "1": {
                   "text": "UP",
-                  "color": "green"
+                  "color": "green",
+                  "index": 1
                 }
               }
             }
           ],
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -130,12 +146,17 @@
               }
             ]
           }
-        }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true
       }
     },
     {
       "id": 3,
-      "title": "Requests per second by replica",
+      "title": "Requests per second by replica (user traffic)",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -154,14 +175,26 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (instance) (rate(http_requests_total[1m]))",
-          "legendFormat": "{{instance}}"
+          "expr": "sum by (name) (rate(http_requests_total{path!~\"/metrics|/health\"}[1m]))",
+          "legendFormat": "{{name}}"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
       "id": 4,
-      "title": "Error rate (5xx share)",
+      "title": "Latency p95 by replica",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -180,18 +213,81 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (service) (rate(http_requests_total{status=~\"5..\"}[1m])) / clamp_min(sum by (service) (rate(http_requests_total[1m])), 0.001)",
-          "legendFormat": "{{service}}"
+          "expr": "histogram_quantile(0.95, sum by (le, name) (rate(http_request_duration_seconds_bucket{path!~\"/metrics|/health\"}[5m])))",
+          "legendFormat": "{{name}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
-        }
-      }
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "Red line = 500 ms, the booking target in NFR-PERF-02. The event list target is 200 ms (NFR-PERF-01)."
     },
     {
       "id": 5,
+      "title": "Error rate (share of 5xx responses)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (name) (rate(http_requests_total{path!~\"/metrics|/health\",status=~\"5..\"}[1m])) or sum by (name) (rate(http_requests_total{path!~\"/metrics|/health\"}[1m])) * 0) / clamp_min(sum by (name) (rate(http_requests_total{path!~\"/metrics|/health\"}[1m])), 0.001)",
+          "legendFormat": "{{name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
       "title": "Uptime since last restart",
       "type": "stat",
       "datasource": {
@@ -199,10 +295,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 18,
-        "w": 12,
-        "h": 5
+        "w": 6,
+        "h": 7
       },
       "targets": [
         {
@@ -211,18 +307,33 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - process_start_time_seconds",
-          "legendFormat": "{{instance}}"
+          "expr": "time() - process_start_time_seconds{job!=\"prometheus\"}",
+          "legendFormat": "{{name}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
         }
       }
     },
     {
-      "id": 6,
+      "id": 7,
       "title": "Firing alerts",
       "type": "stat",
       "datasource": {
@@ -230,10 +341,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 18,
         "y": 18,
-        "w": 12,
-        "h": 5
+        "w": 6,
+        "h": 7
       },
       "targets": [
         {
@@ -248,6 +359,9 @@
       ],
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -261,10 +375,17 @@
               }
             ]
           }
-        }
+        },
+        "overrides": []
       },
       "options": {
-        "colorMode": "background"
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
     }
   ]
