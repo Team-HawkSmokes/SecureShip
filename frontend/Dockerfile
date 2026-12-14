@@ -13,7 +13,13 @@
 #
 #   ...and in the final stage:  COPY --from=build /app/dist /usr/share/nginx/html
 
-FROM nginxinc/nginx-unprivileged:1.28-alpine
+# stable-alpine always tracks the current stable nginx. apk upgrade pulls in
+# security fixes for system libraries (openssl, brotli) released since the
+# base image was built; Trivy fails the build on fixable CRITICAL CVEs.
+FROM nginxinc/nginx-unprivileged:stable-alpine
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY public /usr/share/nginx/html
 # PLACEHOLDER ends here
