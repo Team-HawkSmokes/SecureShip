@@ -14,8 +14,9 @@ make up                   # or: docker compose up -d --build
 make ps                   # every service should say (healthy)
 ```
 
-`make up` creates a self-signed TLS certificate in `gateway/certs/` the first time
-(or run `make certs`). It is never committed.
+The first start creates a self-signed TLS certificate in `gateway/certs/` (`make up`
+runs `gateway/gen-cert.sh`; a plain `docker compose up` uses the one-off `certs` job).
+It is never committed.
 
 - App: https://localhost (the browser warns about the self-signed certificate; that is expected). http://localhost redirects to HTTPS.
 - If ports 80/443 are taken, set `HTTP_PORT=8080` and `HTTPS_PORT=8443` in `.env` and open https://localhost:8443 directly (the redirect always points to port 443).
@@ -136,12 +137,15 @@ If a cloud VM turns up: run `scripts/vm-setup.sh` on it, add the secrets listed 
 |---|---|---|
 | `http://` (port 80) | redirect to `https://` | only `/nginx-health` answers on 80 (Docker health check) |
 | `/` | frontend:3000 | |
-| `/api/auth/` | auth:8000 | 5 requests per second per IP, burst 10, then **429** |
+| `/api/auth/login` | auth:8000 | 5 requests per second per IP, burst 10, then **429** |
+| `/api/auth/` (other) | auth:8000 | |
 | `/api/events`, `/api/tickets/` | event-1 and event-2, round robin | 3 failures = replica skipped for 30 s; a failed request is retried once on the other replica (a booking is never sent twice) |
 | `/grafana/` | grafana:3001 | only from this machine and private networks (10/8, 172.16/12, 192.168/16) |
 | any `.../metrics` | blocked (404) | Prometheus scrapes the services directly on `internal_net` |
 
-- TLS 1.2 and 1.3 only, HTTP/2, no nginx version in headers.
-- Security headers on every response: HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`. A Content-Security-Policy is not set yet (it needs the real frontend).
+- TLS 1.2 and 1.3 only, HTTP/2, no nginx version in headers. Request bodies over 1 MB get **413**.
+- Security headers on every response: HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and a strict `Content-Security-Policy` (scripts, styles and fonts only from this site, no inline code; images also as `data:` for the QR code). Grafana gets a looser policy because it needs inline scripts.
+- Errors made by the gateway use the API error format: 413 `PAYLOAD_TOO_LARGE`, 429 `TOO_MANY_REQUESTS`, and 503 `SERVICE_UNAVAILABLE` when no API replica answers.
+- Access log line: time, client IP, method and path, status, upstream address, response times and a request ID. The same ID is sent to the services as `X-Request-ID`.
 - Services get the real client IP in `X-Real-IP` / `X-Forwarded-For` (a value sent by the client is replaced). Express needs `app.set('trust proxy', 1)` to use it.
 - If a tunnel (e.g. Cloudflare Tunnel) is added later, every request comes from the tunnel's IP: the rate limit would then apply to all users together and the Grafana allow-list would let everyone in, so both need changing first.

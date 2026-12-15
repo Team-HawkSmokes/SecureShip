@@ -25,6 +25,25 @@ x-http-healthcheck: &http-healthcheck
 services:
 
   # ---------------- Gateway (Network owns the config) ----------------
+  # One-off job: creates a self-signed TLS certificate in gateway/certs when
+  # there is none, so a plain "docker compose up" works on a fresh clone
+  # (SRS NFR-PO-01). It does nothing if a certificate already exists, and the
+  # nginx image has no openssl, so this small job does it before nginx starts.
+  certs:
+    image: alpine:3.20
+    restart: "no"
+    volumes:
+      - ./gateway/certs:/certs
+    command:
+      - sh
+      - -c
+      - |
+        if [ -s /certs/server.crt ] && [ -s /certs/server.key ]; then echo "TLS certificate already exists"; exit 0; fi
+        apk add --no-cache -q openssl &&
+        openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 365 -subj "/CN=SecureShip local" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout /certs/server.key -out /certs/server.crt 2>/dev/null &&
+        chmod 644 /certs/server.crt && chmod 600 /certs/server.key &&
+        echo "Created a self-signed TLS certificate in gateway/certs"
+
   nginx:
     image: nginx:stable-alpine
     restart: unless-stopped
@@ -36,6 +55,7 @@ services:
       - ./gateway/certs:/etc/nginx/certs:ro
     networks: [public_net, internal_net]
     depends_on:
+      certs:    { condition: service_completed_successfully }
       frontend: { condition: service_healthy }
       auth:     { condition: service_healthy }
       event-1:  { condition: service_healthy }

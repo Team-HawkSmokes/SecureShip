@@ -18,6 +18,8 @@ if [[ -f "$DIR/server.crt" && -f "$DIR/server.key" && "${FORCE:-0}" != "1" ]]; t
 fi
 
 SAN="DNS:localhost,IP:127.0.0.1${CERT_SAN:+,$CERT_SAN}"
+# Remove old files first: if the "certs" compose job made them, root owns them.
+rm -f "$DIR/server.crt" "$DIR/server.key"
 openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 365 \
   -subj "/CN=SecureShip local" -addext "subjectAltName=$SAN" \
   -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null
