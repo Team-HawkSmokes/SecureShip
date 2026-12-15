@@ -4,11 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SecureShip</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 4rem auto; padding: 0 1rem; color: #1f2937; }
-    li { margin: .4rem 0; }
-    code { background: #f3f4f6; padding: .1rem .3rem; border-radius: 4px; }
-  </style>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <h1>SecureShip</h1>
@@ -16,14 +12,6 @@
   <h2>Events (from the API through nginx)</h2>
   <ul id="events"><li>Loading…</li></ul>
   <p id="served"></p>
-  <script>
-    fetch('/api/events')
-      .then(r => { document.getElementById('served').textContent = 'Served by replica: ' + (r.headers.get('X-Served-By') || '?'); return r.json(); })
-      .then(list => {
-        document.getElementById('events').innerHTML = list
-          .map(e => `<li><strong>${e.title}</strong> · ${e.date} · ${e.venue} · ${e.seats_left} seats left</li>`).join('');
-      })
-      .catch(() => { document.getElementById('events').innerHTML = '<li>API not reachable</li>'; });
-  </script>
+  <script src="/app.js"></script>
 </body>
 </html>
