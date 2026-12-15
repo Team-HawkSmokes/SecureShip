@@ -1,0 +1,70 @@
+﻿ID,Task,Owner,Support,DueDay,DueDate,Status,Priority,Requirements,DoneWhen,DependsOn
+DEV-01,"Project skeleton: Compose stack, Express skeletons, CI/CD and monitoring configs",Dulieka,,1,2026-12-11,Done,Must,"FR-CICD-01, FR-MON-06",Pushed to main (commit 151f945),
+ALL-01,"Agree and freeze the API contracts (guide §7), adding the /api/tickets routes",Megha,"Navod, Sandeep",2,2026-12-14,To do,Must,"C-04, FRS UC-01..07",Contract approved in the team channel; changes after week 1 need team agreement,
+DEV-02,Fix CI secret scan (gitleaks CLI) and move actions to Node 24 (PR #2),Dulieka,Navod,2,2026-12-14,Done,Must,FR-CICD-06,Secret scan green on PR #2; merged,DEV-01
+DEV-05,"Branch protection on main: PR, 1 review, passing checks",Dulieka,,2,2026-12-14,Done,Must,FR-CICD-11,Direct push to main is refused,
+DEV-06,GitHub Projects board with every task from this sheet,Dulieka,,2,2026-12-14,To do,Should,Guide §8.2,"Board columns: To do, In progress, In review, Done",
+DEV-03,Fix Semgrep findings so CI is fully green,Dulieka,Dumidu,3,2026-12-15,Done,Must,FR-CICD-04,Semgrep job green on main,DEV-02
+DEV-04,Run the full stack locally; every container healthy,Dulieka,,3,2026-12-15,Done,Must,"NFR-PO-01, FR-MON-01",docker compose ps shows all healthy; event failover works,DEV-01
+ALL-02,"Shared database schema and migrations: users, events, bookings",Megha,Navod,4,2026-12-16,To do,Must,"SRS §6, C-05","seats_left CHECK and UNIQUE(user_id, event_id) enforced by the DB",ALL-01
+AUTH-01,"Register: validation, bcrypt cost 10+, role student, duplicate email returns 409",Navod,,4,2026-12-16,To do,Must,"FR-AUTH-01..03, FR-AUTH-09, NFR-SEC-05",Each invalid case returns 422; only the hash is stored,ALL-02
+NET-01,"HTTPS on 443 (TLS 1.2+), HTTP redirects to HTTPS, self-signed certificate (PR #1)",Suvethi,,4,2026-12-16,In review,Must,FR-GW-01,curl on port 80 returns 301; TLS handshake works,DEV-02
+SAN-02,Screen designs in Figma for all 7 screens,Sandeep,,4,2026-12-16,To do,Must,SRS §3.1,Figma link shared with the team,
+SEC-01,"Secrets: .env on the server only, GitHub Secrets, JWT secret of 32+ characters",Dumidu,,4,2026-12-16,To do,Must,"FR-SEC-01, FR-SEC-02, C-07",Repo contains only .env.example,
+ALL-03,Seed script: sample events and one admin account,Navod,Megha,5,2026-12-17,To do,Should,SRS §6,One command loads sample data locally,ALL-02
+ALL-04,Week 1 checkpoint: every service runs in Docker and answers /health,All,,5,2026-12-17,To do,Must,Guide §8.1,Checked together by the whole team,DEV-04
+AUTH-02,Login: JWT valid 60 min with id and role; same 401 message for wrong email or password,Navod,,5,2026-12-17,To do,Must,"FR-AUTH-04, FR-AUTH-05",Token decodes with the correct role,AUTH-01
+EVT-01,"GET /api/events (upcoming, sorted, paginated) and GET /api/events/:id from the DB",Megha,,5,2026-12-17,To do,Must,"FR-EVT-01, FR-EVT-02, FR-EVT-06",Past events excluded; unknown id returns 404,ALL-02
+NET-02,"Path routing: / to frontend, /api/auth to auth, /api/events and /api/tickets to event service",Suvethi,,5,2026-12-17,To do,Must,FR-GW-02,Each path reaches the correct service,NET-01
+SAN-01,"React + Vite app shell: routing, layout, API client (token in memory), production Dockerfile",Sandeep,,5,2026-12-17,To do,Must,"FR-UI, NFR-US-04",App builds in Docker and loads through nginx,SAN-02
+AUTH-03,GET /api/auth/me and shared JWT middleware for the event service,Navod,Megha,6,2026-12-18,To do,Must,"FR-AUTH-06, FR-AUTH-07","Missing, expired or tampered token returns 401",AUTH-02
+AUTH-04,Admin-only guard,Navod,,6,2026-12-18,To do,Must,FR-AUTH-08,Student token returns 403 on admin endpoints,AUTH-03
+DEV-07,CI tests and builds all 3 services incl. the React build; push to GHCR on main only,Dulieka,,6,2026-12-18,To do,Must,"FR-CICD-02, FR-CICD-03, FR-CICD-07",GHCR tags match commit SHAs; PR runs push nothing,SAN-01
+DEV-08,"Demo server: choose laptop, Docker, self-hosted runner, real .env",Dulieka,Dumidu,6,2026-12-18,To do,Must,"A-01, C-06",Runner online with label secureship-demo,
+NET-03,Load balancing and failover across event-1 and event-2,Suvethi,,6,2026-12-18,To do,Must,"FR-GW-03, FR-GW-04, NFR-AV-02",Stopping one replica under load: under 1% failed requests,NET-02
+NET-04,Login rate limit: 5 requests per second per IP,Suvethi,,6,2026-12-18,To do,Must,"FR-GW-05, NFR-SEC-06",Flood script receives 429,NET-02
+SEC-02,Semgrep gate proof: planted SQL injection fails CI,Dumidu,Dulieka,6,2026-12-18,To do,Should,"FR-CICD-04, FR-SEC-03",Test PR with planted SQLi fails,DEV-03
+SEC-03,gitleaks proof: planted fake key fails CI; full history is clean,Dumidu,,6,2026-12-18,To do,Should,"FR-CICD-06, NFR-SEC-07",Test PR fails; report saved in security/,DEV-02
+AUTH-05,Auth /health checks the DB; JSON logs; parameterised queries,Navod,,7,2026-12-21,To do,Must,"FR-MON-01, FR-MON-08, FR-SEC-03",Stopping Postgres makes /health fail,AUTH-01
+DEV-09,"Auto deploy on merge with rolling update (event-2, then event-1)",Dulieka,,7,2026-12-21,To do,Must,FR-CICD-08,Merge to main goes live with no manual steps,DEV-08
+EVT-02,"Admin create, update and delete event with validation",Megha,,7,2026-12-21,To do,Must,FR-EVT-03..05,Capacity below booked seats returns 422,AUTH-04
+EVT-03,"Booking in one transaction with a row lock; SOLD_OUT, ALREADY_BOOKED, EVENT_CLOSED; unique ticket code",Megha,,7,2026-12-21,To do,Must,FR-BKG-01..06,"Returns 201, 409 or 422 as specified",AUTH-03
+NET-05,"Security headers, 1 MB request body limit, access log format",Suvethi,,7,2026-12-21,To do,Must,"FR-GW-06, FR-GW-08, FR-GW-09",Headers on every response; large upload returns 413,NET-02
+AUTH-06,"Log security events: failed logins, 401 and 403",Navod,Dumidu,8,2026-12-22,To do,Should,FR-SEC-05,Events in logs; no passwords or full tokens,AUTH-03
+AUTH-07,"Register, Log in and Log out screens with inline errors and a 429 message",Navod,Sandeep,8,2026-12-22,To do,Must,"FR-UI-03, FR-AUTH-10",Every error code has a plain-language message,SAN-01
+DEV-10,Auto rollback if a new replica is unhealthy within 60 s; manual rollback workflow,Dulieka,,8,2026-12-22,To do,Should,"FR-CICD-09, FR-CICD-10",Broken /health build is rolled back automatically,DEV-09
+DEV-11,"Prometheus scrape every 15 s; Grafana dashboards for requests, errors, p95 latency, up/down",Dulieka,,8,2026-12-22,To do,Must,"FR-MON-03, FR-MON-04",Dashboards load from the repo on a fresh start,DEV-04
+EVT-04,Last-seat race test: 50 parallel requests x 10 runs,Megha,Dumidu,8,2026-12-22,To do,Must,NFR-REL-01,Never oversells; script in repo for demo 4.4,EVT-03
+SAN-03,"GET /api/tickets/mine and QR code (PNG, base64)",Sandeep,Megha,8,2026-12-22,To do,Must,"FR-TKT-01, FR-TKT-02",Only the caller's tickets; QR scans to the ticket code,EVT-03
+SAN-04,"Redis cache of the event list (60 s), cleared on change, DB fallback",Sandeep,,8,2026-12-22,To do,Should,"FR-CCH-01..03, NFR-REL-03","With Redis stopped, the list still loads",EVT-01
+SEC-04,Trivy gate proof: vulnerable image fails; fix or document HIGH findings,Dumidu,,8,2026-12-22,To do,Must,"FR-CICD-05, NFR-SEC-01",Demo 4.3 works; findings table in security/,DEV-07
+AUTH-08,"Auth unit tests, 60%+ line coverage",Navod,,9,2026-12-23,To do,Should,NFR-MA-01,Coverage shown in CI,AUTH-05
+DEV-12,InstanceDown alert (30 s) delivered to Discord,Dumidu,Dulieka,9,2026-12-23,To do,Must,"FR-MON-05, NFR-AV-04",Stopping a service posts an alert within 60 s,DEV-11
+DEV-13,Lint and format check in CI (ESLint + Prettier),Dumidu,,9,2026-12-23,To do,Should,NFR-MA-02,Badly formatted code fails CI,DEV-07
+EVT-05,"Event list, event detail and booking confirmation screens; Book sends one request",Megha,Sandeep,9,2026-12-23,To do,Must,"FR-UI-01, 02, 04, 09, NFR-US-02",Book in 3 clicks or fewer; double click sends one request,SAN-01
+SAN-05,"My tickets page; loading, empty and error states; responsive from 360 px",Sandeep,,9,2026-12-23,To do,Must,"FR-UI-05, FR-UI-08, FR-UI-10, NFR-US-04",No horizontal scrolling at 360 px,SAN-03
+SEC-05,"Hardening review: non-root containers, CORS same origin, no stack traces",Dumidu,"Navod, Megha",9,2026-12-23,To do,Must,"FR-SEC-04, FR-SEC-06, FR-SEC-09",docker inspect shows non-root; forced error returns generic 500,
+SEC-06,STRIDE threat model and OWASP Top 10 checklist,Dumidu,,9,2026-12-23,To do,Must,"FR-SEC-08, NFR-SEC-08","Document in security/, reviewed by the team",
+ALL-05,Week 2 checkpoint: a user books a ticket end to end on the demo server,All,,10,2026-12-24,To do,Must,Guide §8.1,Checked together by the whole team,EVT-05
+DEV-14,"Self-healing test: kill a container, measure recovery (5 runs)",Dulieka,,10,2026-12-24,To do,Must,"FR-MON-06, FR-MON-07, NFR-AV-03","Average recovery under 30 s, recorded",DEV-11
+EVT-06,Admin create and edit event pages,Megha,Sandeep,10,2026-12-24,To do,Should,FR-UI-06,Students do not see admin pages,EVT-02
+EVT-08,"Event service unit tests, 60%+ line coverage",Megha,,10,2026-12-24,To do,Should,NFR-MA-01,Coverage shown in CI,EVT-03
+NET-06,Network segmentation check: only nginx publishes ports; nmap scan,Suvethi,Dumidu,10,2026-12-24,To do,Must,"FR-GW-07, NFR-SEC-02",nmap shows only 80 and 443 open,DEV-09
+NET-07,nginx metrics for the 429 panel (access-log exporter),Suvethi,Dulieka,10,2026-12-24,To do,Should,FR-MON-04,Grafana shows the 429 rate,NET-04
+NET-08,"System status page in the frontend (up, degraded, down)",Suvethi,Sandeep,10,2026-12-24,To do,Should,FR-UI-07,Stopping a service changes its status,SAN-01
+SEC-07,Daily pg_dump backups (keep 7) and one restore test,Dumidu,,10,2026-12-24,To do,Should,NFR-REL-02,Restore test documented,DEV-08
+EVT-07,Cancel own booking,Megha,,11,2026-12-28,To do,Could,FR-BKG-07,Status CANCELLED and seat returned,EVT-03
+SAN-06,Admin ticket verification endpoint,Sandeep,,11,2026-12-28,To do,Could,FR-TKT-03,Valid code returns event and holder,SAN-03
+SAN-07,Cache vs database speed comparison,Sandeep,Dumidu,11,2026-12-28,To do,Should,NFR-PERF-05,Numbers recorded for the report,SAN-04
+SAN-08,"Accessibility pass: WCAG AA contrast, keyboard use, Lighthouse",Sandeep,,11,2026-12-28,To do,Should,"NFR-US-03, NFR-PERF-06",No contrast errors in Lighthouse,SAN-05
+SEC-08,OWASP ZAP baseline scan of the deployed site,Dumidu,,11,2026-12-28,To do,Must,"FR-SEC-07, NFR-SEC-03",Report in security/ with no High alerts,ALL-05
+SEC-09,Attack demo: login flood script shows 429s on Grafana,Dumidu,Suvethi,11,2026-12-28,To do,Must,"UC-11, NFR-SEC-06",Flood is blocked after 5/s and visible on the panel,NET-07
+ALL-06,"Feature freeze: only fixes, tests, measurements and docs after this",All,,12,2026-12-29,To do,Must,C-01,No new features merged,
+DEV-15,Deploy measurements: k6 during deploy; push-to-live time over 5 deploys,Dulieka,,12,2026-12-29,To do,Must,"NFR-AV-01, NFR-OB-02",0 failed requests; average under 5 min,DEV-10
+DEV-16,"Resource and portability check: 4 GB RAM, one-command start on Windows and Linux, README setup",Dumidu,Suvethi,12,2026-12-29,To do,Must,"NFR-PO-01, NFR-PO-02, NFR-MA-03",docker stats under 4 GB; fresh setup under 15 min,ALL-05
+NET-09,TLS report (testssl.sh) and gateway latency overhead test,Suvethi,,12,2026-12-29,To do,Must,"NFR-SEC-04, NFR-PERF-04",Reports in docs/,NET-05
+SEC-10,"k6 load tests: event list p95 under 200 ms, booking p95 under 500 ms, 100 rps",Dumidu,Megha,12,2026-12-29,To do,Must,NFR-PERF-01..03,Results and graphs recorded,ALL-05
+SAN-09,Usability test with 5 users and SUS score,Sandeep,All,13,2026-12-30,To do,Must,NFR-US-01,Average SUS of 68 or higher,ALL-05
+ALL-07,"Report chapter for your own part, with your measurements",All,,14,2026-12-31,To do,Must,Guide §11,Chapter merged into docs/,
+ALL-08,"Slides, demo script and backup demo video",All,"Dulieka, Dumidu",14,2026-12-31,To do,Must,Guide §10,Video recorded of the full demo,ALL-06
+ALL-09,Two full demo rehearsals,All,,15,2027-01-01,To do,Must,Guide §8.1,Demo runs start to finish twice in a row,ALL-08
