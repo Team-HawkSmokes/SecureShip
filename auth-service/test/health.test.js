@@ -27,3 +27,9 @@ test('unknown route returns the standard error format', async () => {
   assert.equal(res.status, 404);
   assert.equal((await res.json()).error, 'NOT_FOUND');
 });
+
+test('GET /api/auth/health (through the gateway) returns ok', async () => {
+  const res = await fetch(`${base}/api/auth/health`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).status, 'ok');
+});

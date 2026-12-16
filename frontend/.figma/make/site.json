@@ -1,10 +1,11 @@
 {
-  "description": "A secure shipping platform that helps customers manage shipments, track deliveries, and access reliable logistics services.",
+  "description": "SecureShip: browse campus events and book your ticket in a few clicks.",
   "robots": {
     "index": false
   },
   "accessibility": {
     "addBypassLinks": false,
     "ignoreReducedMotion": false
-  }
+  },
+  "title": "SecureShip"
 }

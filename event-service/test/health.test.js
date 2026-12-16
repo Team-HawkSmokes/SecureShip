@@ -28,8 +28,19 @@ test('unknown route returns the standard error format', async () => {
   assert.equal((await res.json()).error, 'NOT_FOUND');
 });
 
-test('GET /api/events returns the mock list', async () => {
-  const res = await fetch(`${base}/api/events`);
+test('GET /api/events returns a page { items, page, size, total }', async () => {
+  const res = await fetch(`${base}/api/events?page=1&size=1`);
   assert.equal(res.status, 200);
-  assert.ok(Array.isArray(await res.json()));
+  const body = await res.json();
+  assert.ok(Array.isArray(body.items));
+  assert.equal(body.items.length, 1);
+  assert.equal(body.page, 1);
+  assert.equal(body.size, 1);
+  assert.equal(body.total, 2);
+});
+
+test('GET /api/events/health (through the gateway) returns ok', async () => {
+  const res = await fetch(`${base}/api/events/health`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).status, 'ok');
 });
