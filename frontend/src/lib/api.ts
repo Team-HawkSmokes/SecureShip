@@ -1,0 +1,180 @@
+import type {
+  ApiErrorBody,
+  BookingResponse,
+  EventItem,
+  PaginatedEvents,
+  ServiceHealth,
+  TicketItem,
+  User,
+} from '@/types/api'
+
+let authToken: string | null = null
+
+export function getToken(): string | null {
+  return authToken
+}
+
+export function setToken(token: string): void {
+  authToken = token
+}
+
+export function clearToken(): void {
+  authToken = null
+}
+
+/**
+ * Plain-language error messages per FRS §5.
+ */
+export const API_ERROR_MESSAGES: Record<string, string> = {
+  UNAUTHORIZED: 'Please log in to continue.',
+  INVALID_CREDENTIALS: 'Email or password is incorrect.',
+  FORBIDDEN: 'You do not have permission to do this.',
+  EVENT_NOT_FOUND: 'This event could not be found.',
+  EMAIL_TAKEN: 'An account with this email already exists.',
+  SOLD_OUT: 'Sorry, this event is sold out.',
+  ALREADY_BOOKED: 'You already have a ticket for this event.',
+  HAS_BOOKINGS: 'This event has bookings and cannot be deleted.',
+  PAYLOAD_TOO_LARGE: 'The request is too large.',
+  VALIDATION_ERROR: 'Please check the highlighted fields.',
+  EVENT_CLOSED: 'Booking for this event has closed.',
+  CAPACITY_TOO_LOW: 'Capacity cannot be lower than seats already booked.',
+  TOO_MANY_REQUESTS: 'Too many attempts. Please wait a moment.',
+  INTERNAL_ERROR: 'Something went wrong. Please try again.',
+  SERVICE_UNAVAILABLE: 'The service is temporarily unavailable.',
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly field?: string
+
+  constructor(status: number, code: string, message: string, field?: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.field = field
+  }
+}
+
+export function resolveErrorMessage(status: number, body?: ApiErrorBody): { code: string; message: string } {
+  if (status === 502 || status === 503) {
+    return { code: 'SERVICE_UNAVAILABLE', message: API_ERROR_MESSAGES.SERVICE_UNAVAILABLE }
+  }
+  if (status === 429) {
+    return { code: 'TOO_MANY_REQUESTS', message: API_ERROR_MESSAGES.TOO_MANY_REQUESTS }
+  }
+  if (status === 413) {
+    return { code: 'PAYLOAD_TOO_LARGE', message: API_ERROR_MESSAGES.PAYLOAD_TOO_LARGE }
+  }
+
+  const code = body?.error || (status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_ERROR')
+  if (code === 'VALIDATION_ERROR' && body?.message) {
+    return { code, message: body.message }
+  }
+  return {
+    code,
+    message: API_ERROR_MESSAGES[code] || body?.message || API_ERROR_MESSAGES.INTERNAL_ERROR,
+  }
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (authToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${authToken}`)
+  }
+
+  const response = await fetch(path, { ...init, headers })
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  let body: ApiErrorBody | undefined
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    body = (await response.json().catch(() => undefined)) as ApiErrorBody | undefined
+  }
+
+  if (!response.ok) {
+    const { code, message } = resolveErrorMessage(response.status, body)
+    throw new ApiError(response.status, code, message, body?.field)
+  }
+
+  return (body ?? (await response.json())) as T
+}
+
+export const authApi = {
+  register(payload: { name: string; email: string; password: string }) {
+    return apiFetch<{ id: string }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+  login(payload: { email: string; password: string }) {
+    return apiFetch<{ token: string; access_token?: string; user?: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+  me() {
+    return apiFetch<User>('/api/auth/me')
+  },
+}
+
+export const eventsApi = {
+  list(page = 1, size = 20) {
+    return apiFetch<PaginatedEvents>(`/api/events?page=${page}&size=${size}`)
+  },
+  get(id: string) {
+    return apiFetch<EventItem>(`/api/events/${encodeURIComponent(id)}`)
+  },
+  create(payload: { title: string; description: string; venue: string; starts_at: string; capacity: number }) {
+    return apiFetch<{ id: string }>('/api/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+  update(
+    id: string,
+    payload: { title: string; description: string; venue: string; starts_at: string; capacity: number },
+  ) {
+    return apiFetch<EventItem>(`/api/events/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+  },
+  remove(id: string) {
+    return apiFetch<void>(`/api/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+  book(id: string) {
+    return apiFetch<BookingResponse>(`/api/events/${encodeURIComponent(id)}/book`, {
+      method: 'POST',
+    })
+  },
+}
+
+export const ticketsApi = {
+  mine() {
+    return apiFetch<TicketItem[]>('/api/tickets/mine')
+  },
+}
+
+export async function checkServiceHealth(name: string, endpoint: string): Promise<ServiceHealth> {
+  const started = performance.now()
+  try {
+    const res = await fetch(endpoint, { cache: 'no-store' })
+    const latencyMs = Math.round(performance.now() - started)
+    if (res.ok) {
+      return { name, endpoint, status: latencyMs > 1500 ? 'degraded' : 'up', latencyMs }
+    }
+    return { name, endpoint, status: res.status === 503 ? 'down' : 'degraded', latencyMs }
+  } catch {
+    return { name, endpoint, status: 'down' }
+  }
+}

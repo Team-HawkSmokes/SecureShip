@@ -1,0 +1,53 @@
+@import 'tailwindcss';
+
+@font-face { font-family: 'Geist:Regular'; src: url('https://static.figma.com/font/Geist_wght__1') format('woff2'); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Geist:Medium'; src: url('https://static.figma.com/font/Geist_wght__1') format('woff2'); font-style: normal; font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Geist:SemiBold'; src: url('https://static.figma.com/font/Geist_wght__1') format('woff2'); font-style: normal; font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Geist Mono:Regular'; src: url('https://static.figma.com/font/GeistMono_wght__1') format('woff2'); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Geist Mono:Medium'; src: url('https://static.figma.com/font/GeistMono_wght__1') format('woff2'); font-style: normal; font-weight: 500; font-display: swap; }
+
+@theme {
+  --font-sans: 'Geist:Regular', sans-serif;
+  --font-medium-face: 'Geist:Medium', sans-serif;
+  --font-semibold-face: 'Geist:SemiBold', sans-serif;
+  --font-mono: 'Geist Mono:Regular', monospace;
+  --font-mono-medium: 'Geist Mono:Medium', monospace;
+  --color-paper: #ffffff;
+  --color-ink: #0b0b0b;
+  --color-muted: #585858;
+  --color-copy: #373737;
+  --color-rule: #e9e9e9;
+  --color-edge: #d4d4d4;
+  --color-track: #f3f3f3;
+  --color-chip: #f6f6f6;
+  --color-accent: #a3a3a3;
+  --color-rust: #343434;
+  --color-peach: #f0f0f0;
+  --color-silver: #d7d7d7;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body { background: var(--color-paper); color: var(--color-ink); line-height: normal; }
+  button:not(:disabled), summary { cursor: pointer; }
+
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

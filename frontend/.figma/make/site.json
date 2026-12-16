@@ -1,0 +1,10 @@
+{
+  "description": "A secure shipping platform that helps customers manage shipments, track deliveries, and access reliable logistics services.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
