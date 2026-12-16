@@ -17,9 +17,11 @@ app.use(metricsMiddleware);
 // Shows which replica answered (useful for the failover demo).
 app.use((req, res, next) => { res.set('X-Served-By', HOST); next(); });
 
-// Used by Docker health checks and the rolling deploy. Keep it cheap.
+// Health check. Keep it cheap.
 // Once the DB is connected, you can also check the DB here.
-app.get('/health', (req, res) => res.json({ status: 'ok', service: SERVICE, host: HOST }));
+// /health is for Docker and the deploy script; /api/auth/health is the same
+// check reached through the gateway, used by the frontend's status page.
+app.get(['/health', '/api/auth/health'], (req, res) => res.json({ status: 'ok', service: SERVICE, host: HOST }));
 
 // Prometheus scrapes this on the internal network. nginx blocks it from outside.
 app.get('/metrics', async (req, res) => {
