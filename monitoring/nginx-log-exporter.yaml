@@ -1,0 +1,58 @@
+# nginx access-log exporter (NET-07). Owner: Network (Suvethi), support: DevOps.
+#
+# Reads the small JSON log that nginx writes to /var/log/nginx-metrics/access.log
+# (see gateway/nginx.conf) and serves one Prometheus counter on :9598/metrics:
+#
+#   nginx_requests_total{status="429", route="login"}
+#
+# Prometheus scrapes it (job "nginx" in prometheus.yml) and Grafana shows the
+# 429 rate during the login flood demo (SEC-09).
+# Runs Vector (vector.dev); config reference: vector.dev/docs/reference/configuration
+
+# Runs as a non-root user (docker-compose.yml), so it keeps its small read
+# position file in /tmp, the one folder every user can write to.
+data_dir: /tmp
+
+sources:
+  nginx_access:
+    type: file
+    include: ["/var/log/nginx-metrics/access.log"]
+    # Only new lines: after a restart the counter starts again from 0, which
+    # Prometheus rate() handles as a counter reset.
+    read_from: end
+    # Recognise the file by its inode, not by a checksum of its first line:
+    # nginx creates the file empty at startup, and a checksum-based source
+    # would skip it until it has content, losing the first requests.
+    fingerprint:
+      strategy: device_and_inode
+
+transforms:
+  parse:
+    type: remap
+    inputs: ["nginx_access"]
+    drop_on_error: true
+    source: |
+      . = parse_json!(string!(.message))
+
+  count:
+    type: log_to_metric
+    inputs: ["parse"]
+    metrics:
+      - type: counter
+        field: status
+        namespace: nginx
+        name: requests_total
+        tags:
+          status: "{{ status }}"
+          route: "{{ route }}"
+
+sinks:
+  prometheus:
+    type: prometheus_exporter
+    inputs: ["count"]
+    address: "0.0.0.0:9598"
+    # Keep a counter even if no new request came for a while (default: 60 s),
+    # and let Prometheus use its own scrape time, so a quiet counter does not
+    # turn into a gap on the panels.
+    flush_period_secs: 86400
+    suppress_timestamp: true

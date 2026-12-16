@@ -31,7 +31,9 @@ scrape_configs:
   # The frontend is static files served by nginx, so it has no /metrics.
   # Docker's health check covers it instead.
 
-  # TODO (with Network + Security): nginx metrics for the attack demo.
-  # stub_status + nginx-prometheus-exporter only gives connection counts, not
-  # status codes. For a "429s per second" panel, count them from the nginx
-  # access log (e.g. a small log exporter) and scrape that here.
+  # Gateway responses by status code, counted from the nginx access log by the
+  # nginx-log-exporter service (NET-07). Used for the 429 panel (SEC-09).
+  - job_name: nginx
+    static_configs:
+      - targets: ["nginx-log-exporter:9598"]
+        labels: { service: gateway, name: nginx-log-exporter }
