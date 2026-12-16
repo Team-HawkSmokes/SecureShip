@@ -131,7 +131,7 @@ jobs:
         run: |
           ./gateway/gen-cert.sh   # throwaway self-signed certificate, only for this test
           docker run --rm -v "$PWD/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
-            -v "$PWD/gateway/certs:/etc/nginx/certs:ro" \
+            -v "$PWD/gateway/certs:/etc/nginx/certs:ro" --tmpfs /var/log/nginx-metrics \
             --add-host event-1:127.0.0.1 --add-host event-2:127.0.0.1 \
             --add-host frontend:127.0.0.1 --add-host auth:127.0.0.1 --add-host grafana:127.0.0.1 \
             nginx:stable-alpine nginx -t
