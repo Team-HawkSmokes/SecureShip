@@ -9,8 +9,8 @@ fi
 if [ -f pnpm-lock.yaml ]; then
   corepack enable
   pnpm install --frozen-lockfile
-  pnpm run lint --if-present
-  pnpm test --if-present
+  pnpm --if-present run lint
+  pnpm --if-present run test
   pnpm run build
 elif [ -f package-lock.json ]; then
   npm ci
