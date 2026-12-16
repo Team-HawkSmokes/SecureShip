@@ -14,9 +14,14 @@ make up                   # or: docker compose up -d --build
 make ps                   # every service should say (healthy)
 ```
 
-- App: http://localhost (set `HTTP_PORT=8080` in `.env` if port 80 is taken)
-- Grafana: http://localhost/grafana/ (login from `.env`)
-- Try failover: `docker compose stop event-1`, then `curl -i http://localhost/api/events` — the `X-Served-By` header shows event-2 answering.
+The first start creates a self-signed TLS certificate in `gateway/certs/` (`make up`
+runs `gateway/gen-cert.sh`; a plain `docker compose up` uses the one-off `certs` job).
+It is never committed.
+
+- App: https://localhost (the browser warns about the self-signed certificate; that is expected). http://localhost redirects to HTTPS.
+- If ports 80/443 are taken, set `HTTP_PORT=8080` and `HTTPS_PORT=8443` in `.env` and open https://localhost:8443 directly (the redirect always points to port 443).
+- Grafana: https://localhost/grafana/ (login from `.env`; only reachable from this machine or a private network)
+- Try failover: `docker compose stop event-1`, then `curl -ik https://localhost/api/events` — the `X-Served-By` header shows event-2 answering.
 - Try self-healing: `make recovery`
 
 ## Current status: skeleton
@@ -48,7 +53,7 @@ Work on a service without Docker: `cd event-service && npm install && npm run de
 auth-service/        SE #1
 event-service/       SE #2 (+ SE #3 cache/tickets)
 frontend/            UI/UX
-gateway/             Network (Suvethika)    nginx.conf (placeholder now), certs/ never committed
+gateway/             Network (Suvethika)    nginx.conf, gen-cert.sh, certs/ never committed
 monitoring/          DevOps                 Prometheus, alert rules, Alertmanager, Grafana dashboards
 security/            Security (Navod)       threat model, scan reports, ZAP config
 loadtest/            DevOps                 k6 downtime test, recovery-time script
@@ -96,10 +101,13 @@ Docker with Compose v2, `rsync` and `curl`.
    ```bash
    mkdir -p ~/secureship-deploy/gateway/certs
    cp .env.example ~/secureship-deploy/.env    # then set real passwords
+   ./gateway/gen-cert.sh ~/secureship-deploy/gateway/certs
+   # teammates on the same Wi-Fi: also add the laptop's LAN IP to the certificate
+   # CERT_SAN="IP:<laptop-LAN-IP>" FORCE=1 ./gateway/gen-cert.sh ~/secureship-deploy/gateway/certs
    ```
 4. Turn auto-deploy on: repo **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `DEPLOY_ENABLED`, value `true`. Until then, merges do not deploy.
 5. Merge something to `main`. CI builds and pushes the images, then Deploy runs on the laptop.
-   Open http://localhost (or `http://<laptop-LAN-IP>` from a teammate's machine on the same Wi-Fi).
+   Open https://localhost (or `https://<laptop-LAN-IP>` from a teammate's machine on the same Wi-Fi).
 
 **Why this is safe:** the runner opens an outbound connection to GitHub, so the laptop needs no public IP, open ports or SSH.
 
@@ -119,5 +127,26 @@ If a cloud VM turns up: run `scripts/vm-setup.sh` on it, add the secrets listed 
 - **Only nginx publishes ports.** `internal_net` is `internal: true`, so app containers have no route to the internet at all. Alertmanager also joins `egress_net` because it has to reach Discord/Slack.
 - **Container IPs change on redeploy.** nginx re-resolves names through Docker DNS (`resolver 127.0.0.11`), and the deploy script reloads nginx after each service as a backup.
 - **Docker bypasses host firewalls (ufw)** for published ports. Only nginx publishes anything, so that's fine, but say so in the security report.
-- **TLS locally** uses a self-signed certificate in `gateway/certs/` (Suvethika). Browsers will warn; that is expected without a real domain.
+- **TLS locally** uses a self-signed certificate in `gateway/certs/` (Suvethika), made by `gateway/gen-cert.sh`. Browsers will warn; that is expected without a real domain.
 - Event replicas have a 256 MB memory limit so the OOM crash scenario (exit 137) is realistic.
+
+## Gateway (Network)
+
+`gateway/nginx.conf`, guide sections 3 and 4.
+
+| Path | Goes to | Rules |
+|---|---|---|
+| `http://` (port 80) | redirect to `https://` | only `/nginx-health` answers on 80 (Docker health check) |
+| `/` | frontend:3000 | |
+| `/api/auth/login` | auth:8000 | 5 requests per second per IP, burst 10, then **429** |
+| `/api/auth/` (other) | auth:8000 | |
+| `/api/events`, `/api/tickets/` | event-1 and event-2, round robin | 3 failures = replica skipped for 30 s; a failed request is retried once on the other replica (a booking is never sent twice) |
+| `/grafana/` | grafana:3001 | only from this machine and private networks (10/8, 172.16/12, 192.168/16) |
+| any `.../metrics` | blocked (404) | Prometheus scrapes the services directly on `internal_net` |
+
+- TLS 1.2 and 1.3 only, HTTP/2, no nginx version in headers. Request bodies over 1 MB get **413**.
+- Security headers on every response: HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and a strict `Content-Security-Policy` (scripts, styles and fonts only from this site, no inline code; images also as `data:` for the QR code). Grafana gets a looser policy because it needs inline scripts.
+- Errors made by the gateway use the API error format: 413 `PAYLOAD_TOO_LARGE`, 429 `TOO_MANY_REQUESTS`, and 503 `SERVICE_UNAVAILABLE` when no API replica answers.
+- Access log line: time, client IP, method and path, status, upstream address, response times and a request ID. The same ID is sent to the services as `X-Request-ID`.
+- Services get the real client IP in `X-Real-IP` / `X-Forwarded-For` (a value sent by the client is replaced). Express needs `app.set('trust proxy', 1)` to use it.
+- If a tunnel (e.g. Cloudflare Tunnel) is added later, every request comes from the tunnel's IP: the rate limit would then apply to all users together and the Grafana allow-list would let everyone in, so both need changing first.

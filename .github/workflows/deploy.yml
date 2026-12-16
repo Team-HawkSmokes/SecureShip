@@ -65,9 +65,10 @@ jobs:
 
       - name: Smoke test through the gateway
         run: |
-          PORT="$(grep -E '^HTTP_PORT=' "$DIR/.env" | cut -d= -f2)"; PORT="${PORT:-80}"
+          # The gateway serves the app on HTTPS only (self-signed certificate, hence -k).
+          PORT="$(grep -E '^HTTPS_PORT=' "$DIR/.env" | cut -d= -f2)"; PORT="${PORT:-443}"
           for i in $(seq 1 10); do
-            if curl -fsSkL "http://localhost:$PORT/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
+            if curl -fsSk "https://localhost:$PORT/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
             sleep 3
           done
           echo "::error::Smoke test failed after deploy of $TAG"; exit 1
