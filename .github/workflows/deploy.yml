@@ -6,7 +6,7 @@
 # no SSH and no open ports. When CI passes, this job runs on that laptop and
 # does the rolling deploy with the images CI pushed to GHCR.
 #
-# Setup: see "Local deployment" in README.md.
+# Setup: see "Local deployment" in README.md, then set DEPLOY_ENABLED=true.
 # Rollback: Actions -> Deploy -> "Run workflow" -> enter an older commit SHA.
 
 name: Deploy
@@ -32,7 +32,10 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # Switched off until the demo laptop's runner exists: set the repository
+    # variable DEPLOY_ENABLED=true (Settings -> Secrets and variables -> Actions
+    # -> Variables). Without it, merges no longer queue runs that wait forever.
+    if: vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     # Only the runner registered with the "secureship-demo" label picks this up.
     runs-on: [self-hosted, secureship-demo]
     env:
@@ -62,9 +65,10 @@ jobs:
 
       - name: Smoke test through the gateway
         run: |
-          PORT="$(grep -E '^HTTP_PORT=' "$DIR/.env" | cut -d= -f2)"; PORT="${PORT:-80}"
+          # The gateway serves the app on HTTPS only (self-signed certificate, hence -k).
+          PORT="$(grep -E '^HTTPS_PORT=' "$DIR/.env" | cut -d= -f2)"; PORT="${PORT:-443}"
           for i in $(seq 1 10); do
-            if curl -fsSkL "http://localhost:$PORT/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
+            if curl -fsSk "https://localhost:$PORT/api/events" >/dev/null; then echo "Live: $TAG"; exit 0; fi
             sleep 3
           done
           echo "::error::Smoke test failed after deploy of $TAG"; exit 1

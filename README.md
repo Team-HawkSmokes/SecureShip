@@ -105,7 +105,8 @@ Docker with Compose v2, `rsync` and `curl`.
    # teammates on the same Wi-Fi: also add the laptop's LAN IP to the certificate
    # CERT_SAN="IP:<laptop-LAN-IP>" FORCE=1 ./gateway/gen-cert.sh ~/secureship-deploy/gateway/certs
    ```
-4. Merge something to `main`. CI builds and pushes the images, then Deploy runs on the laptop.
+4. Turn auto-deploy on: repo **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `DEPLOY_ENABLED`, value `true`. Until then, merges do not deploy.
+5. Merge something to `main`. CI builds and pushes the images, then Deploy runs on the laptop.
    Open https://localhost (or `https://<laptop-LAN-IP>` from a teammate's machine on the same Wi-Fi).
 
 **Why this is safe:** the runner opens an outbound connection to GitHub, so the laptop needs no public IP, open ports or SSH.
