@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 STATE_FILE=".deployed_tag"
 PREV_TAG="$(cat "$STATE_FILE" 2>/dev/null || echo "")"
-HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
+HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"   # FR-CICD-09: roll back if not healthy within 60 s
 
 export IMAGE_TAG="$NEW_TAG"
 export REGISTRY="${REGISTRY:?set REGISTRY, e.g. ghcr.io/your-org}"
