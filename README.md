@@ -87,6 +87,8 @@ Only the event service is zero-downtime, which matches the guide.
 
 ## Local deployment (no cloud VM)
 
+**Quick path:** follow [docs/demo-server-setup.md](docs/demo-server-setup.md) and run `scripts/setup-demo-laptop.sh`. The steps below explain what it does.
+
 The guide allows "one cloud VM (or a local machine)". We use one team laptop as
 the "server". Pick the laptop that will be used for the demo.
 

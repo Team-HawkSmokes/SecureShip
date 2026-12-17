@@ -63,8 +63,11 @@ log "deploying $NEW_TAG (previous: ${PREV_TAG:-none})"
 
 docker compose pull --quiet frontend auth event-1 event-2
 
-# Data, monitoring and the gateway: only (re)created if their config changed.
-docker compose up -d --no-build postgres redis prometheus alertmanager grafana nginx
+# Everything that is not an app service (data, monitoring, gateway, certs,
+# log exporter...), read from the compose file so new services are never
+# forgotten. Only (re)created if their config changed.
+mapfile -t INFRA < <(docker compose config --services | grep -vxF -e frontend -e auth -e event-1 -e event-2)
+docker compose up -d --no-build "${INFRA[@]}"
 
 trap rollback ERR
 update frontend
