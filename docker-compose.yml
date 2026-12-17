@@ -89,6 +89,10 @@ services:
 
   auth:
     <<: *app-defaults
+    # tini runs as PID 1 and Node as its child: stop signals are passed on, and a
+    # crash of Node (kill -9, out of memory) exits the container, so the restart
+    # policy brings it back (the self-healing test in loadtest/ relies on this).
+    init: true
     image: ${REGISTRY:-ghcr.io/your-org}/secureship-auth:${IMAGE_TAG:-dev}
     build: ./auth-service
     environment:
@@ -107,6 +111,10 @@ services:
   # can update them one at a time (rolling update, guide 4.2).
   event-1: &event
     <<: *app-defaults
+    # tini runs as PID 1 and Node as its child: stop signals are passed on, and a
+    # crash of Node (kill -9, out of memory) exits the container, so the restart
+    # policy brings it back (the self-healing test in loadtest/ relies on this).
+    init: true
     image: ${REGISTRY:-ghcr.io/your-org}/secureship-event:${IMAGE_TAG:-dev}
     build: ./event-service
     environment:

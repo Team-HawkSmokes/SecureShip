@@ -22,3 +22,6 @@ coverage/
 .vscode/
 .idea/
 .DS_Store
+
+# Self-healing test results (copy the numbers into the report)
+loadtest/recovery-*.csv
