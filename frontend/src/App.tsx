@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from 'react'
 import { toDataURL } from 'qrcode'
 import { ApiError, authApi, checkServiceHealth, clearToken, eventsApi, setToken, ticketsApi } from '@/lib/api'
-import { useDelayedLoading } from '@/lib/useDelayedLoading'
+import { errorMessage, eventFromApi, singleFlight, requireRole } from '@/lib/eventActions'
 import type { EventItem, ServiceHealth } from '@/types/api'
 
 const assetPathPrefix = '/assets'
@@ -16,38 +16,17 @@ const assets = {
 
 const wide = 'mx-auto w-[calc(100%-32px)] max-w-[1160px] sm:w-[calc(100%-64px)]'
 const narrow = 'mx-auto w-[calc(100%-32px)] max-w-[816px] sm:w-[calc(100%-64px)]'
-const surface = 'rounded-[14px] border border-edge bg-white shadow-[0_2px_0_#00000008]'
+const surface = 'rounded-2xl border border-edge bg-white shadow-[0_3px_14px_#25201804]'
 const strong = 'font-semibold-face font-semibold'
 const medium = 'font-medium-face font-medium'
 const mono = 'font-mono-medium font-medium'
-const inputStyle = 'h-[50px] w-full rounded-lg border border-edge bg-white px-3.5 text-[15px] placeholder:text-muted aria-invalid:border-rust'
+const inputStyle = 'h-[50px] w-full rounded-xl border border-edge bg-white px-3.5 text-[15px] transition-colors hover:border-muted placeholder:text-muted aria-invalid:border-rust'
 
 const kinds = ['Talk', 'Workshop', 'Hackathon', 'Meetup', 'Panel'] as const
 type EventKind = typeof kinds[number]
 type EventData = { id: string; title: string; kind: EventKind; venue: string; starts: number; minutes?: number; capacity: number; baseBooked: number; description: string; extras?: string[] }
 type User = { email: string; name: string; role: 'student' | 'admin' }
-type Account = User & { verifier: string }
-type Ticket = { code: string; eventId: string; email: string; name: string; cancelled?: boolean }
-
-const demo: User = { email: 'demo@example.com', name: 'Dumidu', role: 'student' }
-const sample: User = { email: 'sample@example.com', name: 'Dumidu', role: 'student' }
-const admin: User = { email: 'admin@example.com', name: 'Event Admin', role: 'admin' }
-const demoPassword = 'SecureShip1'
-const now = new Date()
-const year = now.getFullYear() + (now >= new Date(now.getFullYear(), 11, 18, 18, 30) ? 1 : 0)
-const seeds: EventData[] = [
-  { id: 'cloud-native-night', title: 'Cloud Native Night', kind: 'Talk', venue: 'Hall A', starts: +new Date(year, 11, 18, 18, 30), minutes: 150, capacity: 120, baseBooked: 77, description: 'An evening of short talks on containers, CI/CD and keeping services alive when things break.', extras: ['Three 15-minute talks', 'A live demo of a self-healing service'] },
-  { id: 'docker-in-one-afternoon', title: 'Docker in One Afternoon', kind: 'Workshop', venue: 'Lab 3', starts: +new Date(year, 11, 20, 14), capacity: 40, baseBooked: 31, description: 'A hands-on workshop covering container images, local development and everyday Docker workflows.', extras: ['Guided exercises', 'Time for questions'] },
-  { id: 'hackathon-kickoff', title: 'Hackathon Kickoff', kind: 'Hackathon', venue: 'Main Hall', starts: +new Date(year + 1, 0, 8, 9), capacity: 100, baseBooked: 98, description: 'Meet other participants, form teams and get the brief for the campus hackathon.', extras: ['Team introductions', 'The full challenge briefing'] },
-  { id: 'frontend-friday', title: 'Frontend Friday', kind: 'Talk', venue: 'Hall B', starts: +new Date(year + 1, 0, 10, 17), capacity: 80, baseBooked: 16, description: 'An evening of practical talks on building better web interfaces.' },
-  { id: 'security-meetup', title: 'Security Meetup: Shift Left', kind: 'Meetup', venue: 'Auditorium', starts: +new Date(year + 1, 0, 15, 18), capacity: 60, baseBooked: 60, description: 'A campus meetup on defensive habits and building security checks into development.' },
-  { id: 'devops-career-panel', title: 'DevOps Career Panel', kind: 'Panel', venue: 'Hall A', starts: +new Date(year + 1, 0, 22, 16), capacity: 150, baseBooked: 60, description: 'Hear how practitioners got started and what a day in DevOps looks like.' },
-  { id: 'campus-tech-social', title: 'Campus Tech Social', kind: 'Meetup', venue: 'Hall B', starts: +new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14, 17), capacity: 80, baseBooked: 39, description: 'Meet the campus tech community.' },
-]
-const sampleTickets: Ticket[] = [
-  ['cloud-native-night', 'TKT-7F3A-0042'], ['docker-in-one-afternoon', 'TKT-91C2-0017'],
-  ['hackathon-kickoff', 'TKT-0B7D-0100'], ['campus-tech-social', 'TKT-8B12-0039'],
-].map(([eventId, code]) => ({ eventId, code, email: sample.email, name: sample.name }))
+type Ticket = { code: string; eventId: string; email: string; name: string; cancelled?: boolean; qr?: string }
 
 const formatMonth = new Intl.DateTimeFormat('en-US', { month: 'short' })
 const formatDate = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
@@ -64,12 +43,48 @@ const hashPath = () => location.hash.slice(1) || '/signin'
 function Asset({ name, className = '' }: { name: keyof typeof assets; className?: string }) {
   const [failed, setFailed] = useState(false)
   const [file, width, height] = assets[name]
-  return failed ? <span aria-hidden="true" title="Image unavailable" className={`inline-grid shrink-0 place-items-center rounded border border-edge text-muted ${className}`} style={{ width, height }}>{height >= 14 ? '·' : null}</span>
+  return failed ? <span aria-hidden="true" title="Image unavailable" className={`inline-grid shrink-0 place-items-center rounded border border-edge text-muted ${className}`}>{height >= 14 ? '·' : null}</span>
     : <img alt="" src={`${assetPathPrefix}/${file}`} width={width} height={height} onError={() => setFailed(true)} className={`shrink-0 grayscale ${className}`} />
 }
 
 function Button({ secondary, className = '', children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { secondary?: boolean }) {
-  return <button type="button" {...props} className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg px-[22px] text-[15px] ${medium} transition-colors disabled:cursor-not-allowed disabled:bg-track disabled:text-muted ${secondary ? 'border border-edge hover:bg-track' : 'bg-ink text-white hover:bg-[#2c2c2c]'} ${className}`}>{children}</button>
+  return <button type="button" {...props} className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg px-[22px] text-[15px] ${medium} transition-[background-color,box-shadow,transform] motion-safe:active:translate-y-px disabled:cursor-not-allowed disabled:bg-track disabled:text-muted ${secondary ? 'border border-edge hover:bg-track' : 'bg-ink text-white shadow-sm hover:bg-[#2c2c2c] hover:shadow-md'} ${className}`}>{children}</button>
+}
+
+type IconName = 'calendar' | 'pin' | 'ticket' | 'arrow' | 'spark' | 'clock' | 'check' | 'alert' | 'search'
+function Icon({ name, className = '' }: { name: IconName; className?: string }) {
+  const paths: Record<IconName, string> = {
+    calendar: 'M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 14h3m4 0h3m-10 4h3',
+    pin: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    ticket: 'M15 5v2m0 4v2m0 4v2M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5Z',
+    arrow: 'M5 12h14m-5-5 5 5-5 5',
+    spark: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',
+    clock: 'M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
+    check: 'm8 12 3 3 5-6M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
+    alert: 'M12 8v5m0 4h.01M10.3 3.8 1.8 18.5A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.5L13.7 3.8a2 2 0 0 0-3.4 0Z',
+    search: 'm21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
+  }
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={`size-5 shrink-0 ${className}`}><path d={paths[name]} /></svg>
+}
+
+function SummaryCard({ label, value, icon, note }: { label: string; value: number; icon: IconName; note: string }) {
+  return <div className={`${surface} flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-5`}>
+    <div className="min-w-0"><dt className="min-h-7 text-[10px] leading-snug text-muted sm:min-h-0 sm:text-sm">{label}</dt><dd className={`${strong} mt-1 text-2xl tracking-[-.05em] sm:mt-2 sm:text-4xl`}>{value.toLocaleString()}</dd><p className="mt-1.5 hidden text-xs text-muted sm:block">{note}</p></div>
+    <span className="hidden size-10 shrink-0 place-items-center rounded-xl border border-edge bg-track text-rust sm:grid"><Icon name={icon} /></span>
+  </div>
+}
+
+function BookingSteps({ confirmed = false }: { confirmed?: boolean }) {
+  return <ol aria-label="Booking steps" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:gap-x-6">
+    {['Find an event', 'Reserve your seat', 'Show your ticket'].map((step, index) => <li key={step} className="flex items-center gap-2"><span aria-hidden="true" className={`grid size-6 place-items-center rounded-full border font-mono text-[10px] ${confirmed || index === 0 ? 'border-rust bg-peach text-rust' : 'border-edge bg-white text-muted'}`}>{confirmed ? <Icon name="check" className="size-3.5" /> : `0${index + 1}`}</span><span className={confirmed || index === 0 ? 'text-ink' : 'text-muted'}>{step}</span></li>)}
+  </ol>
+}
+
+function PageFooter() {
+  return <footer className={`${wide} mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-edge py-6 text-xs text-muted`}>
+    <p><span className={`${strong} text-ink`}>SecureShip</span><span className="mx-2 text-edge">/</span>Campus events, made simple.</p>
+    <a href="#/status" className="inline-flex min-h-11 items-center gap-2 hover:text-ink">Service status<Icon name="arrow" className="size-3.5" /></a>
+  </footer>
 }
 
 function Arrow({ className = '' }: { className?: string }) {
@@ -146,7 +161,7 @@ function DateStamp({ event, compact = false }: { event: EventData; compact?: boo
 
 function SeatsBar({ left, capacity, tall = false }: { left: number; capacity: number; tall?: boolean }) {
   return <div className={`w-full overflow-hidden ${tall ? 'h-[9px] bg-[#393939]' : 'h-[5px] bg-track'}`} role="img" aria-label={`${left} of ${capacity} seats left`}>
-    <div className={`h-full ${left === 0 ? 'bg-accent' : tall ? 'bg-paper' : 'bg-ink'} [mask-image:repeating-linear-gradient(90deg,#000_0px,#000_10px,transparent_10px,transparent_12px)]`} style={{ width: `${100 * (1 - left / capacity)}%` }} />
+    <svg aria-hidden="true" className="h-full w-full" preserveAspectRatio="none" viewBox="0 0 100 1"><rect width={capacity > 0 ? Math.min(100, Math.max(0, 100 * (1 - left / capacity))) : 0} height="1" className={left === 0 ? 'fill-accent' : tall ? 'fill-paper' : 'fill-ink'} /></svg>
   </div>
 }
 
@@ -168,12 +183,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   </dialog>
 }
 
-async function verifier(email: string, password: string) {
-  const buffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${email}:${password}`))
-  return Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signin' | 'register'; signIn: (user: User) => void; accounts: Account[]; addAccount: (account: Account) => void; needsLogin: boolean }) {
+function Auth({ mode, signIn, needsLogin }: { mode: 'signin' | 'register'; signIn: (user: User) => void; needsLogin: boolean }) {
   const register = mode === 'register'
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -189,55 +199,33 @@ function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signi
     if (busy) return
     const normalized = email.trim().toLowerCase()
     const messages: Record<string, string> = {}
-    const preset = [demo, sample, admin].find(user => user.email === normalized)
-    const account = accounts.find(user => user.email === normalized)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || normalized.length > 254) messages.email = 'Enter a valid email address.'
     if (register && (name.trim().length < 2 || name.trim().length > 60)) messages.name = 'Enter a name between 2 and 60 characters.'
     if (register && (password.length < 8 || password.length > 72 || !/[a-z]/i.test(password) || !/\d/.test(password))) messages.password = 'Use 8–72 characters with at least one letter and one number.'
     if (!register && !password) messages.password = 'Enter your password.'
-    if (register && (preset || account)) messages.email = 'An account with this email already exists.'
     setErrors(messages)
     setNotice('')
     if (Object.keys(messages).length) return
     setBusy(true)
     try {
       if (register) {
-        try {
-          await authApi.register({ name: name.trim(), email: normalized, password })
-          setNotice('Account created. You can now sign in.')
-          location.hash = '/signin'
-        } catch (err) {
-          if (err instanceof ApiError) {
-            setErrors(err.field ? { [err.field]: err.message } : { form: err.message })
-          } else {
-            addAccount({ name: name.trim(), email: normalized, role: 'student', verifier: await verifier(normalized, password) })
-            setNotice('Sample account created. You can now sign in.')
-            location.hash = '/signin'
-          }
-        }
+        await authApi.register({ name: name.trim(), email: normalized, password })
+        setNotice('Account created. You can now sign in.')
+        location.hash = '/signin'
       } else {
-        try {
-          const res = await authApi.login({ email: normalized, password })
-          const token = res.token || res.access_token
-          if (token) setToken(token)
-          const profile = res.user ?? (await authApi.me())
-          signIn({ email: profile.email, name: profile.name, role: profile.role })
-        } catch (err) {
-          if (err instanceof ApiError) {
-            setErrors({ form: err.message })
-            setPassword('')
-          } else if (preset && password === demoPassword) {
-            signIn(preset)
-          } else if (account && account.verifier === await verifier(normalized, password)) {
-            signIn({ email: account.email, name: account.name, role: account.role })
-          } else {
-            setErrors({ form: 'Email or password is incorrect.' })
-            setPassword('')
-          }
-        }
+        clearToken()
+        const res = await authApi.login({ email: normalized, password })
+        const token = res.token || res.access_token
+        if (!token) throw new Error('Sign-in returned no access token. Please try again.')
+        setToken(token)
+        const profile = await authApi.me()
+        if (!['student', 'admin'].includes(profile.role)) throw new Error('Your account role is not supported.')
+        signIn(profile)
       }
-    } catch {
-      setErrors({ form: 'Something went wrong. Please try again.' })
+    } catch (err) {
+      clearToken()
+      setErrors(err instanceof ApiError && err.field ? { [err.field]: err.message } : { form: errorMessage(err) })
+      setPassword('')
     } finally { setBusy(false) }
   }
 
@@ -252,14 +240,14 @@ function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signi
     </div>
   }
 
-  return <main className="grid min-h-dvh lg:grid-cols-[44fr_56fr]">
+  return <main id="main-content" className="grid min-h-dvh lg:grid-cols-[44fr_56fr]">
     <section className="grid min-h-[660px] grid-rows-[auto_1fr_auto] gap-8 px-6 py-7 sm:px-12 lg:min-h-dvh lg:py-9 lg:pl-[clamp(48px,6.5vw,104px)] lg:pr-12">
       <Logo />
       <form onSubmit={submit} noValidate className="my-auto flex w-full max-w-[448px] flex-col gap-5 max-lg:mx-auto">
         <div className="mb-2 space-y-3 border-b border-edge pb-5">
           <IndexLabel>Event access</IndexLabel>
           <h1 className={`${strong} text-[clamp(48px,6vw,84px)] leading-[.98] tracking-[-.075em]`}>{register ? 'Create an account' : 'Sign in'}<span aria-hidden="true" className="text-rust">.</span></h1>
-          <p className="text-[15px] text-muted">{register ? 'Create a sample account to start booking.' : needsLogin ? 'Sign in to continue.' : 'Book seats for upcoming events.'}</p>
+          <p className="text-[15px] text-muted">{register ? 'Create an account to start booking.' : needsLogin ? 'Sign in to continue.' : 'Book seats for upcoming events.'}</p>
         </div>
         {notice && <p role="status" className="rounded-lg bg-track p-3 text-sm">{notice}</p>}
         {register && field('name', 'Name', 'text', name, setName, 'Your name', 'name')}
@@ -271,10 +259,10 @@ function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signi
       </form>
       <footer className="max-w-[448px] border-t border-edge pt-2 text-sm text-muted max-lg:mx-auto max-lg:w-full">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-5">
-          <button className={`${medium} inline-flex min-h-11 items-center gap-2 text-ink hover:underline`} onClick={() => signIn(demo)}>Try the demo <Arrow className="text-rust" /></button>
+
           <a className="inline-flex min-h-11 items-center hover:underline" href="#/events">Browse as guest</a>
         </div>
-        <p className="flex items-center gap-2"><Asset name="lock" />Browser demo. Use sample details only.</p>
+        <p className="flex items-center gap-2"><Asset name="lock" />Find your event. Reserve your seat. Make it a moment.</p>
       </footer>
     </section>
     <aside className="flex min-w-0 p-3 sm:p-4 lg:pl-0">
@@ -298,7 +286,7 @@ function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signi
               </div>
               <div className="flex items-center justify-between gap-4 border-t border-dashed border-ink/30 bg-track px-5 py-3">
                 <div><p className="font-mono text-xs text-muted">SEAT</p><p className={`${mono} text-[22px]`}>A-042</p></div>
-                <div aria-hidden="true" className="flex h-8 items-stretch gap-[2px]">{[2,4,1,3,2,1,4,2,3,1,2,4,1,3,2,1,4,2,1,3,1,2].map((width, i) => <i key={i} style={{ width }} className="bg-ink" />)}</div>
+                <div aria-hidden="true" className="flex h-8 items-stretch gap-[2px]">{[2,4,1,3,2,1,4,2,3,1,2,4,1,3,2,1,4,2,1,3,1,2].map((width, i) => <i key={i} className={width === 1 ? "w-px bg-ink" : width === 2 ? "w-0.5 bg-ink" : width === 3 ? "w-[3px] bg-ink" : "w-1 bg-ink"} />)}</div>
               </div>
             </div>
           </div>
@@ -310,79 +298,102 @@ function Auth({ mode, signIn, accounts, addAccount, needsLogin }: { mode: 'signi
       </div>
     </aside>
     {forgot && <Modal title="Forgot your password?" onClose={() => setForgot(false)}>
-      <p className="text-sm leading-relaxed text-copy">This demo doesn’t send password reset emails. You can create another sample account or use the demo sign-in.</p>
-      <Button onClick={() => signIn(demo)}>Try the demo</Button>
+      <p className="text-sm leading-relaxed text-copy">Password reset is not available yet. Contact your administrator for help.</p>
+
     </Modal>}
   </main>
 }
 
 function Nav({ path, user, onAccount, requestSignIn }: { path: string; user: User | null; onAccount: () => void; requestSignIn: (path: string) => void }) {
-  const items = [['/events', 'Events'], ['/tickets', 'My tickets'], ['/status', 'Status'], ...(user?.role === 'admin' ? [['/admin', 'Manage events']] : [])]
-  return <header className="border-b border-edge bg-paper">
-    <div className={`${wide} flex min-h-[72px] flex-wrap items-center gap-x-3 sm:gap-x-9`}>
+  const items = [['/events', 'Events', 'calendar'], ['/tickets', 'My tickets', 'ticket'], ['/status', 'Status', 'spark'], ...(user?.role === 'admin' ? [['/admin', 'Manage events', 'calendar']] : [])]
+  return <header className="sticky top-0 z-30 border-b border-edge bg-paper/95 backdrop-blur-xl">
+    <div className={`${wide} flex min-h-[80px] flex-wrap items-center gap-x-3 sm:gap-x-8`}>
       <Logo />
-      <nav aria-label="Main navigation" className="order-last flex w-full flex-wrap items-center gap-1 pb-1 sm:order-0 sm:w-auto sm:flex-1 sm:pb-0">
-        {items.map(([href, text]) => {
+      <nav aria-label="Main navigation" className="order-last flex w-full flex-wrap items-center gap-1 pb-2 sm:order-0 sm:w-auto sm:flex-1 sm:pb-0">
+        {items.map(([href, text, icon]) => {
           const active = href === path || (href === '/events' && /^\/(event|booked)\//.test(path))
-          return <a key={href} href={`#${href}`} onClick={event => { if (!user && href === '/tickets') { event.preventDefault(); requestSignIn(href) } }} aria-current={active ? 'page' : undefined} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm ${active ? `${medium} bg-ink text-paper` : 'text-copy hover:bg-track'}`}>{active && <span aria-hidden="true" className="size-1.5 bg-accent" />}{text}</a>
+          return <a key={href} href={`#${href}`} onClick={event => { if (!user && href === '/tickets') { event.preventDefault(); requestSignIn(href) } }} aria-current={active ? 'page' : undefined} className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm transition-colors ${active ? `${medium} bg-ink text-white` : 'text-copy hover:bg-track'}`}><Icon name={icon as IconName} className="size-4" />{text}</a>
         })}
       </nav>
-      {user ? <button onClick={onAccount} aria-label={`Account: ${user.name}`} aria-haspopup="dialog" className="ml-auto grid size-11 place-items-center rounded-full"><span className={`grid size-[34px] place-items-center rounded-full bg-ink text-[13px] text-paper ${strong}`}>{user.name.slice(0, 1).toUpperCase()}</span></button>
-        : <a href="#/signin" className={`${medium} ml-auto inline-flex min-h-11 items-center rounded-lg px-3 text-sm hover:bg-track`}>Sign in</a>}
+      {user ? <button onClick={onAccount} aria-label={`Account: ${user.name}`} aria-haspopup="dialog" className="ml-auto flex min-h-11 items-center gap-2.5 rounded-full border border-edge bg-white py-1 pr-2 pl-1 hover:border-muted"><span className={`grid size-[34px] place-items-center rounded-full bg-peach text-[13px] text-rust ${strong}`}>{user.name.slice(0, 1).toUpperCase()}</span><span className="hidden text-left sm:block"><span className={`${medium} block max-w-28 truncate text-xs`}>{user.name}</span><span className="block text-[10px] text-muted">{user.role === 'admin' ? 'Administrator' : 'Student account'}</span></span><span aria-hidden="true" className="px-1 text-xs text-muted">⌄</span></button>
+        : <a href="#/signin" className={`${medium} ml-auto inline-flex min-h-11 items-center gap-2 rounded-xl border border-edge bg-white px-4 text-sm hover:border-ink`}>Sign in<Icon name="arrow" className="size-4" /></a>}
     </div>
   </header>
 }
 
 function Events({ events, left, time, filter, setFilter, query, setQuery }: { events: EventData[]; left: (event: EventData) => number; time: number; filter: string; setFilter: (filter: string) => void; query: string; setQuery: (query: string) => void }) {
+  const [sort, setSort] = useState('soonest')
+  const [availableOnly, setAvailableOnly] = useState(false)
   const upcoming = events.filter(event => bookable(event, time)).sort((a, b) => a.starts - b.starts)
   const week = new Date(time)
   week.setHours(0, 0, 0, 0)
   week.setDate(week.getDate() + 7 - ((week.getDay() + 6) % 7))
   const results = upcoming.filter(event => {
     const matches = `${event.title} ${event.venue} ${event.kind}`.toLowerCase().includes(query.trim().toLowerCase())
-    return matches && (filter === 'All' || (filter === 'This week' && event.starts < +week) || (filter === 'Workshops' && event.kind === 'Workshop') || (filter === 'Talks' && event.kind === 'Talk'))
-  })
-  return <main className={`${wide} flex flex-col gap-6 pt-6 pb-14 sm:pt-8`}>
-    <header className="relative isolate overflow-hidden rounded-[16px] bg-ink px-5 py-7 text-paper sm:px-9 sm:py-9">
-      <SignalArtwork mode="grid" className="absolute top-1/2 right-[-11%] -z-20 w-[min(100%,630px)] -translate-y-1/2 opacity-80" />
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-r from-ink from-20% via-ink/85 via-50% to-transparent" />
-      <div className="flex flex-wrap items-center justify-between gap-2"><IndexLabel dark>Campus calendar</IndexLabel><span className="font-mono text-xs tracking-[.14em] text-silver">01 / EVENTS</span></div>
-      <div className="mt-6 space-y-3 sm:mt-8">
-        <h1 className={`${strong} max-w-[13ch] text-[clamp(42px,7.3vw,96px)] leading-[.93] tracking-[-.075em]`}>Upcoming events<span aria-hidden="true" className="text-accent">.</span></h1>
-        <p className="text-base text-silver">Pick an event and book your seat.</p>
+    return matches && (!availableOnly || left(event) > 0) && (filter === 'All' || (filter === 'This week' && event.starts < +week) || (filter === 'Workshops' && event.kind === 'Workshop') || (filter === 'Talks' && event.kind === 'Talk'))
+  }).sort((a, b) => sort === 'seats' ? left(b) - left(a) || a.starts - b.starts : sort === 'title' ? a.title.localeCompare(b.title) : a.starts - b.starts)
+  const availableSeats = upcoming.reduce((total, event) => total + left(event), 0)
+  const venues = new Set(upcoming.map(event => event.venue)).size
+  const filtered = query.trim() || filter !== 'All' || availableOnly
+  function reset() { setQuery(''); setFilter('All'); setAvailableOnly(false) }
+  return <main id="main-content" className={`${wide} flex flex-col gap-6 pt-6 pb-14 sm:gap-8 sm:pt-8`}>
+    <header className="event-hero relative isolate overflow-hidden rounded-3xl bg-ink p-6 text-white sm:p-10 lg:p-12">
+      <SignalArtwork mode="grid" className="absolute top-1/2 right-[-10%] -z-20 w-[min(120%,850px)] -translate-y-1/2 opacity-65" />
+      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-r from-ink from-25% via-ink/90 via-55% to-transparent" />
+      <div className="flex flex-wrap items-center justify-between gap-3"><IndexLabel dark>Campus calendar</IndexLabel><span className="flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-3 py-1.5 font-mono text-[10px] tracking-[.12em] text-silver"><span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />YOUR NEXT EXPERIENCE</span></div>
+      <div className="mt-8 grid items-end gap-8 lg:mt-10 lg:grid-cols-[1fr_250px]">
+        <div className="space-y-5"><h1 className={`${strong} max-w-[12ch] text-[clamp(48px,7vw,88px)] leading-[.95] tracking-[-.075em]`}>Upcoming events<span aria-hidden="true" className="text-accent">.</span></h1><p className="max-w-[38ch] text-[15px] leading-relaxed text-silver sm:text-base">Good ideas. New people. Your next campus moment starts with a seat.</p></div>
+        <div className="hidden border-l border-white/20 pl-6 lg:block"><Icon name="ticket" className="mb-5 size-8 text-accent" /><p className={`${strong} text-2xl tracking-[-.04em]`}>A little less planning.<br />A lot more showing up.</p><p className="mt-3 text-sm leading-relaxed text-silver">Explore the calendar, reserve a seat, and keep your pass close.</p></div>
       </div>
     </header>
-    <div className="flex flex-col gap-3 border-b border-edge pb-3 sm:flex-row sm:items-center sm:justify-between">
-      <div aria-label="Filter events" role="group" className="flex flex-wrap gap-x-1.5">
-        {['All', 'This week', 'Workshops', 'Talks'].map(item => <button key={item} onClick={() => setFilter(item)} aria-pressed={item === filter} className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm ${medium} ${item === filter ? 'border-ink bg-ink text-white' : 'border-edge bg-white text-copy hover:bg-track'}`}>{item}</button>)}
+    <dl className="grid grid-cols-3 gap-2 sm:gap-4">
+      <SummaryCard label="Upcoming events" value={upcoming.length} icon="calendar" note="On the campus calendar" />
+      <SummaryCard label="Seats available" value={availableSeats} icon="ticket" note="Across upcoming events" />
+      <SummaryCard label="Campus venues" value={venues} icon="pin" note="Places to connect" />
+    </dl>
+    <section aria-labelledby="browse-events-heading" className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 font-mono text-[10px] tracking-[.16em] text-rust uppercase">Find your next thing</p><h2 id="browse-events-heading" className={`${strong} text-2xl tracking-[-.04em]`}>Explore the calendar</h2></div><p className="text-xs text-muted">Campus events · Free admission</p></div>
+      <div className={`${surface} flex flex-col gap-4 p-3 sm:p-4`}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div aria-label="Filter events" role="group" className="flex flex-wrap gap-1 rounded-xl bg-track p-1">
+            {['All', 'This week', 'Workshops', 'Talks'].map(item => <button key={item} onClick={() => setFilter(item)} aria-pressed={item === filter} className={`inline-flex min-h-10 items-center rounded-lg px-3 text-sm transition-colors sm:px-4 ${medium} ${item === filter ? 'bg-white text-ink shadow-sm' : 'text-muted hover:bg-white/70 hover:text-ink'}`}>{item}</button>)}
+          </div>
+          <label className="flex h-11 w-full items-center gap-2.5 rounded-xl border border-edge bg-white px-3 focus-within:border-ink focus-within:outline-2 focus-within:outline-offset-2 lg:max-w-[300px]"><Icon name="search" className="size-4 text-muted" /><input aria-label="Search events" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search events or venues" className="h-full min-w-0 flex-1 text-sm outline-none! placeholder:text-muted" /></label>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-3">
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-copy"><input type="checkbox" checked={availableOnly} onChange={event => setAvailableOnly(event.target.checked)} className="size-4 accent-ink" />Available seats only</label>
+          <div className="flex items-center gap-2"><label htmlFor="event-sort" className="text-xs text-muted">Sort by</label><select id="event-sort" value={sort} onChange={event => setSort(event.target.value)} className="min-h-10 max-w-[170px] rounded-lg border border-edge bg-white px-2 text-xs"><option value="soonest">Date: soonest first</option><option value="seats">Most seats available</option><option value="title">Event name: A–Z</option></select></div>
+        </div>
       </div>
-      <label className="flex h-11 w-full items-center gap-2 rounded-lg border border-edge bg-white px-3 focus-within:outline-2 focus-within:outline-offset-2 sm:w-[260px]"><Asset name="search" /><input aria-label="Search events" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search events" className="h-full min-w-0 flex-1 text-sm outline-none! placeholder:text-muted" /></label>
-    </div>
-    {results.length ? <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-      {results.map(event => {
-        const seats = left(event)
-        const mode = event.kind === 'Talk' || event.kind === 'Panel' ? 'orbit' : event.kind === 'Workshop' ? 'wave' : 'grid'
-        return <a key={event.id} href={`#/event/${event.id}`} className={`${surface} group relative flex flex-col overflow-hidden transition-[border-color,box-shadow] hover:border-ink hover:shadow-[0_5px_0_#00000018]`}>
-          <div className="relative isolate flex min-h-[92px] items-start justify-between gap-3 overflow-hidden border-b border-edge bg-track px-5 py-4">
-            <SignalArtwork light mode={mode} className="absolute top-1/2 right-[-11%] -z-10 w-[82%] -translate-y-1/2 opacity-75 motion-safe:transition-transform motion-safe:group-hover:scale-110" />
-            <DateStamp event={event} /><Chip>{event.kind}</Chip>
-          </div>
-          <div className="flex grow flex-col gap-4 px-5 py-4">
-            <div className="flex grow items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1"><h2 className={`${strong} wrap-break-word text-[22px] leading-tight tracking-[-.045em] ${seats === 0 ? 'text-muted' : ''}`}>{event.title}</h2><p className="text-sm text-muted">{event.venue} · {formatTime.format(event.starts)}</p></div>
-              <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded border border-edge text-copy transition-colors group-hover:border-ink group-hover:bg-ink group-hover:text-paper"><Arrow className="-rotate-45" /></span>
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3"><p role="status" className="text-xs text-muted"><span className={`${medium} text-ink`}>{results.length}</span> {results.length === 1 ? 'event' : 'events'}{filtered ? ' matching your filters' : ' to look forward to'}</p>{filtered && <button onClick={reset} className="min-h-9 text-xs text-rust underline underline-offset-4">Reset filters</button>}</div>
+      {results.length ? <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {results.map(event => {
+          const seats = left(event)
+          const limited = seats > 0 && seats <= Math.max(1, Math.floor(event.capacity * .1))
+          const mode = event.kind === 'Talk' || event.kind === 'Panel' ? 'orbit' : event.kind === 'Workshop' ? 'wave' : 'grid'
+          return <a key={event.id} href={`#/event/${encodeURIComponent(event.id)}`} className={`${surface} event-card group relative flex flex-col overflow-hidden transition-[border-color,box-shadow,transform] hover:border-muted hover:shadow-[0_10px_30px_#2520180d] motion-safe:hover:-translate-y-1`}>
+            <div className="relative isolate flex min-h-[140px] items-start justify-between gap-3 overflow-hidden border-b border-edge bg-track p-5">
+              <SignalArtwork light mode={mode} className="absolute top-1/2 right-[-11%] -z-10 w-[85%] -translate-y-1/2 opacity-70 motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-110" />
+              <div className="rounded-xl border border-white/80 bg-white/90 p-3 shadow-sm"><DateStamp event={event} /></div><Chip>{event.kind}</Chip>
+              <span className="absolute right-5 bottom-4 font-mono text-[10px] tracking-[.12em] text-muted">CAMPUS / {String(new Date(event.starts).getFullYear())}</span>
             </div>
-            <div className="space-y-2"><SeatsBar left={seats} capacity={event.capacity} /><p className={`flex items-center gap-2 text-sm ${seats === 1 ? `${medium} text-ink` : 'text-muted'}`}>{seats === 1 && <span aria-hidden="true" className="size-1.5 rotate-45 bg-ink" />}{seats === 0 ? 'Sold out' : seats === 1 ? 'Last seat' : `${seats} of ${event.capacity} seats left`}</p></div>
-          </div>
-        </a>
-      })}
-    </div> : <div className={`${surface} p-7`}><p role="status" className={`${medium} text-[15px]`}>{upcoming.length ? 'No events match your search.' : 'No upcoming events yet.'}</p>{upcoming.length > 0 && <Button secondary className="mt-3" onClick={() => { setQuery(''); setFilter('All') }}>Clear filters</Button>}</div>}
+            <div className="flex grow flex-col gap-4 p-5">
+              <div className="flex items-center justify-between gap-2"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] ${seats === 0 ? 'bg-track text-muted' : limited ? 'bg-peach text-rust' : 'bg-success-soft text-success'}`}><span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{seats === 0 ? 'Sold out' : seats === 1 ? 'Last seat' : limited ? 'Filling up' : 'Seats available'}</span><span className="font-mono text-[10px] text-muted">FREE ENTRY</span></div>
+              <div className="grow space-y-2"><h3 className={`${strong} wrap-break-word text-[23px] leading-tight tracking-[-.045em] ${seats === 0 ? 'text-muted' : ''}`}>{event.title}</h3><p className="line-clamp-2 text-[13px] leading-relaxed text-muted">{event.description}</p></div>
+              <div className="space-y-2 text-xs text-copy"><p className="flex items-start gap-2"><Icon name="pin" className="size-3.5 text-muted" /><span className="wrap-break-word">{event.venue}</span></p><p className="flex items-center gap-2"><Icon name="clock" className="size-3.5 text-muted" />{formatTime.format(event.starts)}</p></div>
+              <div className="space-y-2 border-t border-rule pt-4"><SeatsBar left={seats} capacity={event.capacity} /><div className="flex items-center justify-between gap-2"><p className="text-[11px] text-muted">{seats} of {event.capacity} seats left</p><span className={`${medium} flex items-center gap-1 text-xs text-ink`}>View event<Arrow className="size-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" /></span></div></div>
+            </div>
+          </a>
+        })}
+      </div> : <div className={`${surface} grid justify-items-center gap-3 px-5 py-14 text-center`}><span className="mb-2 grid size-16 place-items-center rounded-2xl border border-edge bg-track text-rust"><Icon name={filtered ? 'search' : 'calendar'} className="size-7" /></span><h3 className={`${strong} text-xl tracking-[-.03em]`}>{upcoming.length ? 'No events match your search.' : 'No upcoming events yet.'}</h3><p className="max-w-[36ch] text-sm leading-relaxed text-muted">{upcoming.length ? 'Try another keyword or clear your filters to see more campus events.' : 'The next campus moment is on its way. Check back soon for new events.'}</p>{filtered && <Button secondary className="mt-2" onClick={reset}>Clear filters<Icon name="arrow" className="size-4" /></Button>}</div>}
+    </section>
+    <div className="rounded-2xl border border-dashed border-edge bg-white/50 p-5 sm:p-6"><BookingSteps /></div>
   </main>
 }
 
-function EventDetail({ event, user, ticket, seats, time, doBook, goToTicket }: { event: EventData; user: User | null; ticket?: Ticket; seats: number; time: number; doBook: () => void; goToTicket: () => void }) {
+function EventDetail({ event, user, ticket, seats, time, doBook, goToTicket, busy, error }: { event: EventData; user: User | null; ticket?: Ticket; seats: number; time: number; doBook: () => void; goToTicket: () => void; busy: boolean; error: string | null }) {
   const closed = !bookable(event, time)
-  return <main className={`${wide} pb-14 pt-5 sm:pt-6`}>
+  return <main id="main-content" className={`${wide} pb-14 pt-5 sm:pt-6`}>
     <a href="#/events" className="mb-3.5 inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:underline"><Asset name="back" />All events</a>
     <div className="grid items-start gap-8 md:grid-cols-[minmax(0,1fr)_minmax(280px,36%)] lg:gap-16">
       <section className="space-y-8">
@@ -393,22 +404,25 @@ function EventDetail({ event, user, ticket, seats, time, doBook, goToTicket }: {
           <h1 className={`${strong} wrap-break-word text-[clamp(38px,6vw,76px)] leading-[.96] tracking-[-.07em]`}>{event.title}</h1>
           <p className="max-w-[46ch] whitespace-pre-wrap text-base leading-relaxed text-copy">{event.description}</p>
         </div>
-        <dl className="grid grid-cols-3 gap-2 border-y border-rule py-5">
+        <dl className="grid grid-cols-1 gap-5 rounded-2xl border border-edge bg-white p-5 sm:grid-cols-3">
           {[['DATE', formatDate.format(event.starts)], ['TIME', detailsTime(event)], ['VENUE', event.venue]].map(([label, value]) => <div key={label} className="min-w-0 space-y-1.5 border-l border-edge pl-3"><dt className="font-mono text-sm tracking-[.88px] text-muted">{label}</dt><dd className={`${medium} wrap-break-word text-sm sm:text-[17px]`}>{value}</dd></div>)}
         </dl>
         <div className="space-y-3.5"><h2 className={`${strong} text-[15px]`}>What you get</h2>
           <ul className="space-y-3.5">{[...(event.extras || ['Admission to the event']), 'A ticket with a QR code for entry'].map(item => <li key={item} className="flex items-center gap-3 text-[15px] text-copy"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-peach"><Asset name="check" /></span>{item}</li>)}</ul>
         </div>
       </section>
-      <aside className="flex flex-col gap-5 rounded-[14px] bg-ink p-6 text-paper sm:p-7">
-        <IndexLabel dark>Seat availability</IndexLabel>
+      <aside className="flex flex-col gap-5 rounded-3xl bg-ink p-6 text-white shadow-[0_12px_32px_#25201815] sm:p-7 md:sticky md:top-28">
+        <div className="flex items-center justify-between"><IndexLabel dark>Seat availability</IndexLabel><Icon name="ticket" className="text-accent" /></div>
         <div className="space-y-1"><div className="flex flex-wrap items-baseline gap-2"><strong className={`${mono} text-[clamp(48px,6vw,76px)] leading-none tracking-[-.08em]`}>{seats}</strong><span className="text-[15px] text-silver">of {event.capacity} seats left</span></div></div>
         <SeatsBar left={seats} capacity={event.capacity} tall />
         <div className="flex justify-between border-t border-white/20 pt-4 text-[15px]"><span>1 ticket</span><strong className={strong}>Free</strong></div>
-        {ticket ? <Button className="justify-between bg-paper! text-ink!" onClick={goToTicket}>View my ticket<Arrow /></Button> : <Button className="justify-between bg-paper! text-ink! hover:bg-peach! disabled:bg-track!" onClick={doBook} disabled={closed || seats === 0 || user?.role === 'admin'}>{closed ? 'Booking closed' : seats === 0 ? 'Sold out' : user?.role === 'admin' ? 'Student booking only' : user ? 'Book my seat' : 'Sign in to book'}<Arrow /></Button>}
-        <p className="text-sm leading-relaxed text-silver">{ticket ? 'You already have a ticket for this event.' : closed ? 'Booking for this event has closed.' : seats === 0 ? 'Sorry, this event is sold out.' : 'Your seat is saved the moment you book. If someone takes the last one first, we tell you right away.'}</p>
+        {ticket ? <Button className="justify-between bg-paper! text-ink!" onClick={goToTicket}>View my ticket<Arrow /></Button> : <Button className="justify-between bg-paper! text-ink! hover:bg-peach! disabled:bg-track!" onClick={doBook} disabled={busy || closed || seats === 0 || user?.role === 'admin'} aria-busy={busy}>{busy ? 'Booking…' : closed ? 'Booking closed' : seats === 0 ? 'Sold out' : user?.role === 'admin' ? 'Student booking only' : user ? 'Book my seat' : 'Sign in to book'}<Arrow /></Button>}
+        {error && <p role="alert" className="flex items-start gap-2 rounded-xl border border-accent/50 bg-white/5 p-3 text-sm leading-relaxed text-white"><Icon name="alert" className="mt-0.5 size-4 text-accent" />{error}</p>}
+        <p className="text-sm leading-relaxed text-silver">{ticket ? 'You already have a ticket for this event.' : closed ? 'Booking for this event has closed.' : seats === 0 ? 'Sorry, this event is sold out.' : 'Once your booking is confirmed, your ticket is ready to show at the door. Availability is checked when you book.'}</p>
+        <div className="flex items-center gap-2 border-t border-white/15 pt-4 font-mono text-[10px] tracking-wide text-silver"><Icon name="check" className="size-4 text-accent" />ONE STUDENT · ONE SEAT · YOUR CAMPUS</div>
       </aside>
     </div>
+    <div className="mt-10 border-t border-edge pt-6"><BookingSteps /></div>
   </main>
 }
 
@@ -417,9 +431,9 @@ function TicketPass({ ticket, event }: { ticket: Ticket; event: EventData }) {
   const [error, setError] = useState(false)
   useEffect(() => {
     let active = true
-    toDataURL(ticket.code, { width: 352, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b0b0b', light: '#ffffff' } }).then(source => { if (active) setQr(source) }, () => { if (active) setError(true) })
+    toDataURL(ticket.qr || ticket.code, { width: 352, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b0b0b', light: '#ffffff' } }).then(source => { if (active) setQr(source) }, () => { if (active) setError(true) })
     return () => { active = false }
-  }, [ticket.code])
+  }, [ticket.code, ticket.qr])
   return <article className={`${surface} w-full max-w-[520px] overflow-hidden text-left`}>
     <div className="relative isolate space-y-4 overflow-hidden bg-ink p-5 text-paper sm:p-7">
       <SignalArtwork mode="wave" className="absolute top-1/2 right-[-20%] -z-10 w-full -translate-y-1/2 opacity-65" />
@@ -439,9 +453,10 @@ function TicketPass({ ticket, event }: { ticket: Ticket; event: EventData }) {
 }
 
 function Booked({ ticket, event, go }: { ticket: Ticket; event: EventData; go: (path: string) => void }) {
-  return <main className="mx-auto flex w-[calc(100%-32px)] max-w-[520px] flex-col items-center gap-5 pt-8 pb-14 text-center">
-    <div className="grid size-[52px] place-items-center rounded-xl border border-rust/25 bg-peach"><Asset name="success" /></div>
+  return <main id="main-content" className="mx-auto flex w-[calc(100%-32px)] max-w-[520px] flex-col items-center gap-5 pt-8 pb-14 text-center">
+    <div className="success-emblem grid size-[64px] place-items-center rounded-2xl border border-success/25 bg-success-soft"><Asset name="success" /></div>
     <div className="space-y-2"><h1 className={`${strong} text-[clamp(46px,7vw,72px)] leading-none tracking-[-.07em]`}>You're in<span className="text-rust">.</span></h1><p className="text-muted">Show this QR code at the door.</p></div>
+    <div className="my-1 rounded-xl border border-edge bg-white p-4"><BookingSteps confirmed /></div>
     <TicketPass ticket={ticket} event={event} />
     <div className="flex flex-wrap justify-center gap-3"><Button onClick={() => go('/tickets')}>View my tickets</Button><Button secondary onClick={() => go('/events')}>Back to events</Button></div>
   </main>
@@ -452,7 +467,7 @@ function MyTickets({ tickets, events, time, show, selected, select }: { tickets:
   const past = rows.filter(({ event, ticket }) => ticket.cancelled || !bookable(event, time)).reverse()
   const upcoming = rows.filter(({ event, ticket }) => !ticket.cancelled && bookable(event, time))
   const visible = selected ? past : upcoming
-  return <main className={`${narrow} space-y-6 pt-8 pb-14 sm:pt-12`}>
+  return <main id="main-content" className={`${narrow} space-y-6 pt-8 pb-14 sm:pt-12`}>
     <header className="relative isolate overflow-hidden rounded-[14px] border border-edge bg-track p-6 sm:p-8">
       <SignalArtwork light mode="wave" className="absolute top-1/2 right-[-15%] -z-20 w-[min(90%,600px)] -translate-y-1/2 opacity-70" />
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-r from-track via-track/90 to-transparent" />
@@ -510,7 +525,7 @@ function Status() {
     ? `Live health check · ${liveHealth.map(s => `${s.name}: ${s.status}`).join(' · ')}`
     : 'Checking live services every 15 s'
 
-  return <main className="mx-auto w-[calc(100%-32px)] max-w-[896px] space-y-7 pt-8 pb-16 sm:w-[calc(100%-64px)] sm:pt-12">
+  return <main id="main-content" className="mx-auto w-[calc(100%-32px)] max-w-[896px] space-y-7 pt-8 pb-16 sm:w-[calc(100%-64px)] sm:pt-12">
     <header className="relative isolate space-y-5 overflow-hidden rounded-[14px] bg-ink p-6 text-paper sm:p-8">
       <SignalArtwork mode="wave" className="absolute top-1/2 right-[-12%] -z-20 w-[min(100%,660px)] -translate-y-1/2 opacity-90" />
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-r from-ink from-20% via-ink/80 to-transparent" />
@@ -538,98 +553,142 @@ function Status() {
   </main>
 }
 
-function AdminEvents({ events, tickets, save, remove }: { events: EventData[]; tickets: Ticket[]; save: (event: EventData) => void; remove: (id: string) => void }) {
+function RequestState({ loading, error, retry }: { loading: boolean; error: string | null; retry: () => void }) {
+  return <main id="main-content" className={`${wide} space-y-6 py-8 sm:py-12`} aria-busy={loading}>
+    {loading ? <><div className="loading-skeleton h-[240px] rounded-3xl" aria-hidden="true" /><h1 className="sr-only">Loading…</h1><p role="status" className="flex items-center gap-2 text-sm text-muted"><span aria-hidden="true" className="size-2 rounded-full bg-rust" />Getting the latest information.</p><div aria-hidden="true" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map(item => <div key={item} className={`${surface} space-y-4 p-5`}><div className="loading-skeleton h-28 rounded-xl" /><div className="loading-skeleton h-5 w-3/4 rounded" /><div className="loading-skeleton h-3 w-1/2 rounded" /><div className="loading-skeleton h-3 w-full rounded" /></div>)}</div></> : <section className={`${surface} mx-auto grid max-w-xl justify-items-center gap-4 px-6 py-12 text-center sm:py-16`}><span className="grid size-16 place-items-center rounded-2xl border border-rust/20 bg-peach text-rust"><Icon name="alert" className="size-7" /></span><p className="font-mono text-[10px] tracking-[.16em] text-muted uppercase">A small interruption</p><h1 className={`${strong} text-3xl tracking-[-.05em]`}>Unable to load</h1><p role="alert" className="max-w-[42ch] text-sm leading-relaxed text-muted">{error}</p><Button className="mt-2" onClick={retry}>Retry<Icon name="arrow" className="size-4" /></Button><a href="#/events" className="inline-flex min-h-11 items-center text-xs text-muted underline underline-offset-4">Back to events</a></section>}
+  </main>
+}
+
+function AdminEvents({ events, user, reload }: { events: EventData[]; user: User; reload: () => Promise<void> }) {
+  const [adminQuery, setAdminQuery] = useState('')
   const [editing, setEditing] = useState<EventData | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<EventData | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [verification, setVerification] = useState('')
-  const [deleting, setDeleting] = useState<EventData | null>(null)
+  const [busy, setBusy] = useState(false)
+  const mutation = useRef(singleFlight())
   const edit = editing === 'new' ? null : editing
   const local = edit ? new Date(edit.starts - new Date(edit.starts).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
-  function submit(formEvent: FormEvent<HTMLFormElement>) {
+  async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault()
     const data = new FormData(formEvent.currentTarget)
     const title = String(data.get('title')).trim(), venue = String(data.get('venue')).trim()
+    const description = String(data.get('description')).trim()
     const starts = +new Date(String(data.get('starts'))), capacity = Number(data.get('capacity'))
-    const booked = edit ? edit.baseBooked + tickets.filter(ticket => ticket.eventId === edit.id && !ticket.cancelled).length : 0
-    if (title.length < 3 || venue.length < 2) return setError('Enter a title of at least 3 characters and a venue of at least 2.')
+    setError('')
+    if (title.length < 3 || title.length > 100 || venue.length < 2 || venue.length > 100) return setError('Enter a title of 3–100 characters and a venue of 2–100 characters.')
+    if (!description || description.length > 2000) return setError('Enter a description of 1–2000 characters.')
     if (!Number.isFinite(starts) || starts <= Date.now()) return setError('Choose a start date and time in the future.')
-    if (capacity < booked) return setError(`Capacity cannot be lower than the ${booked} seats already booked.`)
-    save({ ...edit, id: edit?.id || crypto.randomUUID(), title, venue, starts, capacity, baseBooked: edit?.baseBooked || 0, description: String(data.get('description')).trim(), kind: String(data.get('kind')) as EventKind })
-    setEditing(null)
-    setNotice(edit ? 'Event updated.' : 'Event created.')
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 10000) return setError('Capacity must be a whole number between 1 and 10,000.')
+    if (edit && capacity < edit.baseBooked) return setError(`Capacity cannot be lower than the ${edit.baseBooked} seats already booked.`)
+    await mutation.current(async () => {
+      setBusy(true)
+      try {
+        requireRole(user, 'admin')
+        const payload = { title, description, venue, starts_at: new Date(starts).toISOString(), capacity }
+        if (edit) await eventsApi.update(edit.id, payload)
+        else await eventsApi.create(payload)
+        setEditing(null)
+        setNotice(edit ? 'Event updated.' : 'Event created.')
+        await reload()
+      } catch (err) { setError(errorMessage(err)) }
+      finally { setBusy(false) }
+    })
   }
-  return <main className={`${narrow} space-y-6 pt-8 pb-14 sm:pt-12`}>
-    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-edge pb-6"><Heading title="Manage events" description="Create and edit events in this demo session." label="Admin workspace" /><Button onClick={() => { setError(''); setEditing('new') }}>Create event <Arrow /></Button></div>
-    {notice && <p role="status" className="rounded-lg bg-track p-3 text-sm">{notice}</p>}
-    <ul className="space-y-3">{events.slice().sort((a, b) => a.starts - b.starts).map(event => {
-      const hasBookings = event.baseBooked > 0 || tickets.some(ticket => ticket.eventId === event.id)
-      return <li key={event.id} className={`${surface} flex flex-wrap items-center justify-between gap-3 p-4`}><div><p className={`${strong} text-[17px]`}>{event.title}</p><p className="text-sm text-muted">{formatDate.format(event.starts)} · {event.venue}</p></div><div className="flex gap-2"><Button secondary onClick={() => { setError(''); setEditing(event) }} aria-label={`Edit ${event.title}`}>Edit</Button><Button secondary disabled={hasBookings} title={hasBookings ? 'Events with bookings cannot be deleted' : undefined} onClick={() => setDeleting(event)} aria-label={`Delete ${event.title}`}>Delete</Button></div></li>
-    })}</ul>
-    <section className={`${surface} space-y-3 p-5`}><h2 className={`${strong} text-[19px]`}>Verify a ticket</h2>
-      <form className="flex flex-wrap items-end gap-3" onSubmit={formEvent => { formEvent.preventDefault(); const code = String(new FormData(formEvent.currentTarget).get('code')).trim().toUpperCase(); const match = tickets.find(ticket => ticket.code === code && !ticket.cancelled); setVerification(match ? `Valid demo ticket: ${match.name} · ${events.find(event => event.id === match.eventId)?.title}` : 'No active demo ticket matches this code.') }}>
-        <label className={`min-w-0 flex-1 space-y-2 text-sm ${medium}`}>Ticket ID<input name="code" className={inputStyle} required /></label><Button type="submit">Verify</Button>
-      </form>{verification && <p role="status" className="text-sm text-copy">{verification}</p>}
+  async function remove() {
+    if (!deleting) return
+    await mutation.current(async () => {
+      setBusy(true); setError('')
+      try {
+        requireRole(user, 'admin')
+        await eventsApi.remove(deleting.id)
+        setDeleting(null); setNotice('Event deleted.')
+        await reload()
+      } catch (err) { setError(errorMessage(err)) }
+      finally { setBusy(false) }
+    })
+  }
+  if (user.role !== 'admin') return <RequestState loading={false} error="You do not have permission to manage events." retry={reload} />
+  const listed = events.filter(event => `${event.title} ${event.venue}`.toLowerCase().includes(adminQuery.trim().toLowerCase())).sort((a, b) => a.starts - b.starts)
+  const bookedSeats = events.reduce((total, event) => total + event.baseBooked, 0)
+  return <main id="main-content" className={`${wide} space-y-7 pt-8 pb-14 sm:pt-12`}>
+    <header className="flex flex-wrap items-end justify-between gap-5"><Heading title="Manage events" description="A clearer view of your campus calendar. Create, update, and make room for what’s next." label="Admin workspace" /><Button disabled={busy} onClick={() => { setError(''); setNotice(''); setEditing('new') }}><span aria-hidden="true" className="text-lg">+</span>Create event</Button></header>
+    <dl className="grid grid-cols-3 gap-2 sm:gap-4"><SummaryCard label="Listed events" value={events.length} icon="calendar" note="In the current catalogue" /><SummaryCard label="Reserved seats" value={bookedSeats} icon="ticket" note="Across listed events" /><SummaryCard label="Seats available" value={events.reduce((total, event) => total + event.capacity - event.baseBooked, 0)} icon="spark" note="Across listed events" /></dl>
+    {notice && <p role="status" className="flex items-center gap-2 rounded-xl border border-success/20 bg-success-soft p-4 text-sm text-success"><Icon name="check" className="size-4" />{notice}</p>}
+    <section aria-labelledby="event-catalogue-heading" className={`${surface} overflow-hidden`}>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-edge p-5 sm:p-6"><div><h2 id="event-catalogue-heading" className={`${strong} text-lg tracking-[-.03em]`}>Event catalogue</h2><p className="mt-1 text-xs text-muted">{listed.length} {listed.length === 1 ? 'event' : 'events'} · Changes are saved through the event service.</p></div><label className="flex h-11 w-full items-center gap-2 rounded-xl border border-edge px-3 sm:w-[260px]"><Icon name="search" className="size-4 text-muted" /><input type="search" aria-label="Search managed events" placeholder="Search title or venue" value={adminQuery} onChange={event => setAdminQuery(event.target.value)} className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none!" /></label></div>
+      {!listed.length && <div className="grid justify-items-center gap-3 px-5 py-14 text-center"><Icon name="calendar" className="mb-1 size-8 text-rust" /><p role="status" className={`${medium} text-base`}>{events.length ? 'No events match your search.' : 'No events yet. Create the first event.'}</p><p className="text-sm text-muted">{events.length ? 'Try a different title or venue.' : 'Your campus calendar starts here.'}</p>{adminQuery && <Button secondary onClick={() => setAdminQuery('')}>Clear search</Button>}</div>}
+      <ul className="divide-y divide-rule">{listed.map(event => <li key={event.id} className="flex flex-wrap items-center gap-4 p-5 transition-colors hover:bg-track/40 sm:gap-5 sm:p-6">
+        <div className="rounded-xl border border-edge bg-track p-2.5"><DateStamp event={event} compact /></div>
+        <div className="min-w-0 flex-1 space-y-2"><p className={`${strong} wrap-break-word text-[18px] tracking-[-.03em]`}>{event.title}</p><p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted"><span className="inline-flex items-center gap-1.5"><Icon name="pin" className="size-3.5" />{event.venue}</span><span className="inline-flex items-center gap-1.5"><Icon name="clock" className="size-3.5" />{formatTime.format(event.starts)}</span></p><p className="text-[11px] text-muted">{event.baseBooked} reserved · {event.capacity} capacity</p></div>
+        <div className="hidden min-w-[120px] space-y-2 lg:block"><span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] ${event.starts <= Date.now() ? 'bg-track text-muted' : event.capacity === event.baseBooked ? 'bg-peach text-rust' : 'bg-success-soft text-success'}`}>{event.starts <= Date.now() ? 'Past event' : event.capacity === event.baseBooked ? 'Sold out' : 'Open for booking'}</span><SeatsBar left={event.capacity - event.baseBooked} capacity={event.capacity} /></div>
+        <div className="flex w-full justify-end gap-2 border-t border-rule pt-3 sm:w-auto sm:border-0 sm:pt-0"><Button secondary disabled={busy} onClick={() => { setError(''); setNotice(''); setEditing(event) }} aria-label={`Edit ${event.title}`}>Edit</Button><Button secondary disabled={busy || event.baseBooked > 0} title={event.baseBooked > 0 ? 'Events with bookings cannot be deleted' : undefined} onClick={() => { setError(''); setNotice(''); setDeleting(event) }} aria-label={`Delete ${event.title}`}>Delete</Button></div>
+      </li>)}</ul>
+      <p className="flex items-start gap-2 border-t border-edge bg-track/50 p-4 text-xs leading-relaxed text-muted sm:px-6"><Icon name="ticket" className="mt-0.5 size-4" />Events with reserved seats cannot be deleted. You can still edit their details.</p>
     </section>
-    {editing && <Modal title={edit ? 'Edit event' : 'Create event'} onClose={() => setEditing(null)}>
-      <form className="space-y-4" onSubmit={submit}>
-        <label className="block space-y-2 text-sm">Title<input name="title" defaultValue={edit?.title} minLength={3} maxLength={100} required className={inputStyle} /></label>
-        <label className="block space-y-2 text-sm">Description<textarea name="description" defaultValue={edit?.description} maxLength={2000} className={`${inputStyle} h-auto min-h-20 py-3`} /></label>
-        <label className="block space-y-2 text-sm">Event type<select name="kind" defaultValue={edit?.kind || 'Talk'} className={inputStyle}>{kinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
-        <label className="block space-y-2 text-sm">Venue<input name="venue" defaultValue={edit?.venue} minLength={2} maxLength={100} required className={inputStyle} /></label>
-        <label className="block space-y-2 text-sm">Start date and time<input name="starts" type="datetime-local" defaultValue={local} required className={inputStyle} /></label>
-        <label className="block space-y-2 text-sm">Capacity<input name="capacity" type="number" defaultValue={edit?.capacity} min={1} max={10000} required className={inputStyle} /></label>
+    {editing && <Modal title={edit ? 'Edit event' : 'Create event'} onClose={() => { if (!busy) setEditing(null) }}>
+      <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
+        <fieldset disabled={busy} className="space-y-4">
+          <label className="block space-y-2 text-sm">Title<input name="title" defaultValue={edit?.title} minLength={3} maxLength={100} required className={inputStyle} /></label>
+          <label className="block space-y-2 text-sm">Description<textarea name="description" defaultValue={edit?.description} maxLength={2000} required className={`${inputStyle} h-auto min-h-20 py-3`} /></label>
+          <label className="block space-y-2 text-sm">Venue<input name="venue" defaultValue={edit?.venue} minLength={2} maxLength={100} required className={inputStyle} /></label>
+          <label className="block space-y-2 text-sm">Start date and time<input name="starts" type="datetime-local" defaultValue={local} required className={inputStyle} /></label>
+          <label className="block space-y-2 text-sm">Capacity<input name="capacity" type="number" defaultValue={edit?.capacity} min={Math.max(1, edit?.baseBooked || 0)} max={10000} step={1} required className={inputStyle} /></label>
+        </fieldset>
         {error && <p className="text-sm text-rust" role="alert">{error}</p>}
-        <Button type="submit">{edit ? 'Save changes' : 'Create event'}</Button>
+        <Button type="submit" disabled={busy}>{busy ? 'Saving…' : edit ? 'Save changes' : 'Create event'}</Button>
       </form>
     </Modal>}
-    {deleting && <Modal title="Delete this event?" onClose={() => setDeleting(null)}><p className="text-sm text-copy">{deleting.title} will be removed from the demo catalogue.</p><Button onClick={() => { remove(deleting.id); setDeleting(null); setNotice('Event deleted.') }}>Delete event</Button></Modal>}
+    {deleting && <Modal title="Delete this event?" onClose={() => { if (!busy) setDeleting(null) }}><p className="text-sm text-copy">{deleting.title} will be permanently removed.</p>{error && <p role="alert" className="text-sm text-rust">{error}</p>}<div className="flex gap-3"><Button secondary disabled={busy} onClick={() => setDeleting(null)}>Keep event</Button><Button disabled={busy} aria-busy={busy} onClick={remove}>{busy ? 'Deleting…' : 'Delete event'}</Button></div></Modal>}
   </main>
 }
 
 export default function App() {
   const [path, setPath] = useState(hashPath)
-  const [events, setEvents] = useState(seeds)
-  const [tickets, setTickets] = useState(sampleTickets)
-  const [accounts, setAccounts] = useState<Account[]>([])
+  const [events, setEvents] = useState<EventData[]>([])
+  const [tickets, setTickets] = useState<Ticket[]>([])
   const [user, setUser] = useState<User | null>(null)
   const [time, setTime] = useState(Date.now)
   const [filter, setFilter] = useState('All')
   const [query, setQuery] = useState('')
   const [past, setPast] = useState(false)
   const [modal, setModal] = useState<'account' | string | null>(null)
-  const [confirmCancel, setConfirmCancel] = useState(false)
   const afterSignIn = useRef<string | null>(null)
-  const booking = useRef(false)
+  const booking = useRef(singleFlight())
+  const [bookingBusy, setBookingBusy] = useState(false)
   const focusPage = useRef(false)
 
-  const [eventsLoading, setEventsLoading] = useState(false)
-  const showEventsLoader = useDelayedLoading(eventsLoading)
+  const [eventsLoading, setEventsLoading] = useState(true)
+  const [eventsError, setEventsError] = useState<string | null>(null)
+  const [ticketError, setTicketError] = useState<string | null>(null)
+  const [ticketLoading, setTicketLoading] = useState(false)
+  const [ticketAttempt, setTicketAttempt] = useState(0)
   const [bookingError, setBookingError] = useState<string | null>(null)
 
   const loadEvents = useCallback(async () => {
     setEventsLoading(true)
+    setEventsError(null)
     try {
-      const res = await eventsApi.list(1, 20)
-      if (res?.items) {
-        setEvents(
-          res.items.map((item: EventItem) => ({
-            id: item.id,
-            title: item.title,
-            kind: 'Talk' as EventKind,
-            venue: item.venue,
-            starts: +new Date(item.starts_at),
-            capacity: item.capacity,
-            baseBooked: Math.max(0, item.capacity - item.seats_left),
-            description: item.description,
-          })),
-        )
-      }
-    } catch {
-      // Keep local seed data when backend is unreachable (e.g. standalone Figma preview)
-    } finally {
-      setEventsLoading(false)
-    }
+      const items: EventItem[] = []
+      let page = 1
+      let total = 0
+      do {
+        const response = await eventsApi.list(page++, 100)
+        if (!Array.isArray(response.items) || !Number.isInteger(response.total) || response.total < 0) throw new Error('The service returned an invalid event list. Please try again.')
+        items.push(...response.items)
+        total = response.total
+        if (!response.items.length) break
+      } while (items.length < total)
+      setEvents(items.map(eventFromApi))
+    } catch (err) {
+      setEventsError(errorMessage(err))
+    } finally { setEventsLoading(false) }
+  }, [])
+
+  useEffect(() => {
+    const expire = () => { setUser(null); setTickets([]); setModal(null); location.hash = '/signin' }
+    window.addEventListener('secureship:session-expired', expire)
+    return () => window.removeEventListener('secureship:session-expired', expire)
   }, [])
 
   useEffect(() => {
@@ -639,31 +698,32 @@ export default function App() {
   useEffect(() => {
     if (!user || user.role !== 'student') return
     let active = true
+    setTicketLoading(true)
+    setTicketError(null)
     ticketsApi.mine().then(items => {
-      if (!active || !Array.isArray(items)) return
+      if (!active) return
+      if (!Array.isArray(items) || items.some(item => !item.ticket_code || !item.event_id || !item.qr)) throw new Error('The service returned incomplete ticket information. Please try again.')
       setTickets(
         items.map(t => ({
           code: t.ticket_code,
           eventId: t.event_id || '',
           email: user.email,
           name: user.name,
+          qr: t.qr,
           cancelled: t.status === 'CANCELLED',
         })),
       )
-    }).catch(() => {
-      // Keep local tickets when backend is unreachable
-    })
+    }).catch(err => { if (active) setTicketError(errorMessage(err)) }).finally(() => { if (active) setTicketLoading(false) })
     return () => { active = false }
-  }, [user])
+  }, [user, ticketAttempt])
 
   useEffect(() => {
-    function sync() { setPath(hashPath()); setModal(null); setConfirmCancel(false); setBookingError(null); focusPage.current = true }
+    function sync() { setPath(hashPath()); setModal(null); setBookingError(null); focusPage.current = true }
     window.addEventListener('hashchange', sync)
     const timer = window.setInterval(() => setTime(Date.now()), 15000)
     return () => { window.removeEventListener('hashchange', sync); window.clearInterval(timer) }
   }, [])
   useEffect(() => {
-    booking.current = false
     if (!focusPage.current) return
     focusPage.current = false
     window.scrollTo(0, 0)
@@ -680,73 +740,77 @@ export default function App() {
     setPast(false)
     const next = afterSignIn.current
     afterSignIn.current = null
-    go(next && (nextUser.role !== 'admin' || next !== '/tickets') ? next : nextUser.role === 'admin' ? '/admin' : nextUser.email === sample.email ? '/tickets' : '/events')
+    go(next && (nextUser.role !== 'admin' || next !== '/tickets') ? next : nextUser.role === 'admin' ? '/admin' : '/events')
   }
   const mine = tickets.filter(ticket => ticket.email === user?.email)
-  const left = (event: EventData) => Math.max(0, event.capacity - event.baseBooked - tickets.filter(ticket => !ticket.cancelled && ticket.eventId === event.id).length)
+  const left = (event: EventData) => Math.max(0, event.capacity - event.baseBooked)
   async function doBook(event: EventData) {
     if (!user) return requestSignIn(`/event/${event.id}`)
-    if (booking.current || user.role !== 'student' || !bookable(event, Date.now()) || left(event) === 0 || mine.some(ticket => ticket.eventId === event.id && !ticket.cancelled)) return
-    booking.current = true
-    setBookingError(null)
-    try {
-      const res = await eventsApi.book(event.id)
-      const code = res.ticket_code
-      setTickets(previous => [...previous, { code, eventId: event.id, email: user.email, name: user.name }])
-      setPast(false)
-      go(`/booked/${code}`)
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setBookingError(err.message)
-      } else {
-        let code: string
-        do { code = `TCK-${crypto.randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase()}` } while (tickets.some(ticket => ticket.code === code))
-        setTickets(previous => [...previous, { code, eventId: event.id, email: user.email, name: user.name }])
+    if (user.role !== 'student' || !bookable(event, Date.now()) || left(event) === 0 || mine.some(ticket => ticket.eventId === event.id && !ticket.cancelled)) return
+    await booking.current(async () => {
+      setBookingBusy(true)
+      setBookingError(null)
+      try {
+        requireRole(user, 'student')
+        const res = await eventsApi.book(event.id)
+        if (!res.ticket_code || !res.ticket_id || !res.qr) throw new Error('The booking response is incomplete. Check My tickets before trying again.')
+        setTickets(previous => [...previous.filter(ticket => ticket.code !== res.ticket_code), { code: res.ticket_code, eventId: event.id, email: user.email, name: user.name, qr: res.qr }])
+        // Keep the confirmed ticket even if the subsequent availability refresh fails.
+        await loadEvents()
         setPast(false)
-        go(`/booked/${code}`)
-      }
-    } finally {
-      booking.current = false
-    }
+        go(`/booked/${encodeURIComponent(res.ticket_code)}`)
+      } catch (err) { setBookingError(errorMessage(err)) }
+      finally { setBookingBusy(false) }
+    })
   }
-  const [, page, id] = path.split('/')
-  const event = events.find(item => item.id === id)
+  const [, page, rawId] = path.split('/')
+  let id = rawId
+  try { id = decodeURIComponent(rawId || '') } catch { /* Invalid route: show not found. */ }
+  const [detail, setDetail] = useState<EventData | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [detailAttempt, setDetailAttempt] = useState(0)
+  useEffect(() => {
+    if (page !== 'event' || !id) return
+    let active = true
+    setDetail(null); setDetailLoading(true); setDetailError(null)
+    eventsApi.get(id).then(item => { if (active) { const next = eventFromApi(item); setDetail(next); setEvents(previous => [...previous.filter(event => event.id !== next.id), next]) } }).catch(err => { if (active) setDetailError(errorMessage(err)) }).finally(() => { if (active) setDetailLoading(false) })
+    return () => { active = false }
+  }, [page, id, detailAttempt])
+  const event = detail?.id === id ? detail : undefined
   const existing = mine.find(item => item.eventId === id && !item.cancelled)
   const booked = mine.find(item => item.code === id && !item.cancelled)
   const bookedEvent = events.find(item => item.id === booked?.eventId)
   const selectedTicket = mine.find(item => item.code === modal)
   const selectedEvent = events.find(item => item.id === selectedTicket?.eventId)
-  function closeModal() { setModal(null); setConfirmCancel(false) }
+  function closeModal() { setModal(null); }
   const requiresSignIn = !user && (page === 'tickets' || page === 'booked' || page === 'admin')
-  if (requiresSignIn || page === 'signin' || page === 'register') return <Auth mode={page === 'register' ? 'register' : 'signin'} signIn={nextUser => { if (requiresSignIn) afterSignIn.current = path; signIn(nextUser) }} accounts={accounts} addAccount={account => setAccounts(previous => [...previous, account])} needsLogin={requiresSignIn || Boolean(afterSignIn.current)} />
+  if (requiresSignIn || page === 'signin' || page === 'register') return <Auth mode={page === 'register' ? 'register' : 'signin'} signIn={nextUser => { if (requiresSignIn) afterSignIn.current = path; signIn(nextUser) }} needsLogin={requiresSignIn || Boolean(afterSignIn.current)} />
 
-  return <div className="min-h-dvh">
+  return <div className="flex min-h-dvh flex-col">
+    <a href="#main-content" onClick={event => { event.preventDefault(); const main = document.getElementById('main-content'); main?.setAttribute('tabindex', '-1'); main?.focus(); main?.scrollIntoView() }} className="skip-link">Skip to content</a>
     <Nav path={path} user={user} onAccount={() => setModal('account')} requestSignIn={requestSignIn} />
-    {page === 'events' ? <Events events={events} left={left} time={time} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} />
-      : page === 'event' && event ? <EventDetail event={event} user={user} ticket={existing} time={time} seats={left(event)} doBook={() => doBook(event)} goToTicket={() => existing && setModal(existing.code)} />
+    {((page === 'events' || page === 'admin') && (eventsLoading || eventsError)) ? <RequestState loading={eventsLoading} error={eventsError} retry={loadEvents} />
+      : page === 'event' && id && (detailLoading || detailError || !event) ? <RequestState loading={detailLoading || (!detailError && !event)} error={detailError} retry={() => setDetailAttempt(value => value + 1)} />
+      : page === 'tickets' && (ticketLoading || ticketError) ? <RequestState loading={ticketLoading} error={ticketError} retry={() => setTicketAttempt(value => value + 1)} />
+      : page === 'events' ? <Events events={events} left={left} time={time} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} />
+      : page === 'event' && event ? <EventDetail event={event} user={user} ticket={existing} time={time} seats={left(event)} doBook={() => doBook(event)} busy={bookingBusy} error={bookingError} goToTicket={() => existing && setModal(existing.code)} />
       : page === 'booked' && booked && bookedEvent ? <Booked ticket={booked} event={bookedEvent} go={go} />
       : page === 'tickets' ? <MyTickets tickets={mine} events={events} time={time} show={setModal} selected={past} select={setPast} />
       : page === 'status' ? <Status />
-      : page === 'admin' && user?.role === 'admin' ? <AdminEvents events={events} tickets={tickets} save={changed => setEvents(previous => previous.some(item => item.id === changed.id) ? previous.map(item => item.id === changed.id ? changed : item) : [...previous, changed])} remove={id => setEvents(previous => previous.filter(item => item.id !== id))} />
-      : <main className={`${narrow} space-y-5 py-12`}><Heading title={page === 'admin' ? 'Access restricted' : page === 'booked' ? 'Ticket not found' : 'Event not found'} description={page === 'admin' ? 'You do not have permission to manage events.' : page === 'booked' ? 'This ticket could not be found in your account.' : 'This event could not be found.'} /><Button secondary onClick={() => go('/events')}>Back to events</Button></main>}
+      : page === 'admin' && user?.role === 'admin' ? <AdminEvents events={events} user={user} reload={loadEvents} />
+      : <main id="main-content" className={`${narrow} space-y-5 py-12`}><Heading title={page === 'admin' ? 'Access restricted' : page === 'booked' ? 'Ticket not found' : 'Event not found'} description={page === 'admin' ? 'You do not have permission to manage events.' : page === 'booked' ? 'This ticket could not be found in your account.' : 'This event could not be found.'} /><Button secondary onClick={() => go('/events')}>Back to events</Button></main>}
+    <PageFooter />
     {modal === 'account' && user && <Modal title="Your account" onClose={closeModal}>
       <div className="space-y-1"><p className={`${medium} text-[17px]`}>{user.name}</p><p className="wrap-break-word text-sm text-muted">{user.email} · {user.role === 'admin' ? 'Administrator' : 'Student'}</p></div>
-      <p className="text-sm leading-relaxed text-copy">This preview uses sample data. Accounts and bookings last until you reload this page.</p>
+      <p className="text-sm leading-relaxed text-copy">Sign in again after reloading this page.</p>
       <div className="flex flex-wrap gap-2">
-        <Button secondary onClick={() => signIn(user.email === sample.email ? demo : sample)}>{user.email === sample.email ? 'Switch to demo student' : 'View sample tickets'}</Button>
-        {user.role !== 'admin' && <Button secondary onClick={() => signIn(admin)}>Try admin view</Button>}
-        <Button onClick={() => { clearToken(); setUser(null); closeModal(); go('/signin') }}>Sign out</Button>
+        <Button onClick={() => { clearToken(); setTickets([]); setUser(null); closeModal(); go('/signin') }}>Sign out</Button>
       </div>
     </Modal>}
-    {selectedTicket && selectedEvent && <Modal title={confirmCancel ? 'Cancel your ticket?' : 'Your ticket'} onClose={closeModal}>
-      {confirmCancel ? <><p className="text-sm text-copy">Your seat for {selectedEvent.title} will be returned to the demo catalogue.</p><div className="flex flex-wrap gap-3"><Button secondary onClick={() => setConfirmCancel(false)}>Keep ticket</Button><Button onClick={() => {
-        if (selectedEvent.starts <= Date.now()) { setTime(Date.now()); setConfirmCancel(false); return }
-        setTickets(previous => previous.map(ticket => ticket.code === selectedTicket.code ? { ...ticket, cancelled: true } : ticket))
-        setConfirmCancel(false)
-      }}>Confirm cancellation</Button></div></> : <>
-        <TicketPass key={selectedTicket.code} ticket={selectedTicket} event={selectedEvent} />
-        {!selectedTicket.cancelled && bookable(selectedEvent, time) && <Button secondary onClick={() => setConfirmCancel(true)}>Cancel ticket</Button>}
-      </>}
+    {selectedTicket && selectedEvent && <Modal title="Your ticket" onClose={closeModal}>
+      <TicketPass key={selectedTicket.code} ticket={selectedTicket} event={selectedEvent} />
+      <p className="text-sm text-muted">Ticket cancellation is not available yet.</p>
     </Modal>}
   </div>
 }
