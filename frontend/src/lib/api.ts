@@ -173,7 +173,8 @@ export async function checkServiceHealth(name: string, endpoint: string): Promis
     if (res.ok) {
       return { name, endpoint, status: latencyMs > 1500 ? 'degraded' : 'up', latencyMs }
     }
-    return { name, endpoint, status: res.status === 503 ? 'down' : 'degraded', latencyMs }
+    // 502, 503 and 504 come from the gateway when the service does not answer.
+    return { name, endpoint, status: [502, 503, 504].includes(res.status) ? 'down' : 'degraded', latencyMs }
   } catch {
     return { name, endpoint, status: 'down' }
   }
