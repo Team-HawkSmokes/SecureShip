@@ -8,6 +8,8 @@
 #        -> event-1 -> wait healthy. Nginx keeps sending traffic to whichever
 #        event replica is up, so users see no downtime.
 # If a service fails its health check, everything goes back to the last good tag.
+# Deploys and rollbacks are marked on the Grafana graphs (grafana-annotate.sh);
+# set DEPLOY_NOTE (e.g. the commit message) to add it to the marker.
 
 set -Eeuo pipefail   # -E: the rollback trap also fires inside functions
 
@@ -55,6 +57,7 @@ rollback() {
     docker compose up -d --no-deps --no-build "$svc"
   done
   docker compose exec -T nginx nginx -s reload >/dev/null 2>&1 || true
+  ./scripts/grafana-annotate.sh rollback "Rolled back to ${PREV_TAG:0:7}: ${NEW_TAG:0:7} was not healthy within ${HEALTH_TIMEOUT}s" || true
   exit 1
 }
 
@@ -78,4 +81,6 @@ trap - ERR
 
 echo "$NEW_TAG" > "$STATE_FILE"
 docker image prune -f >/dev/null || true
-log "deploy of $NEW_TAG finished in $(( $(date +%s) - START ))s"
+ELAPSED=$(( $(date +%s) - START ))
+log "deploy of $NEW_TAG finished in ${ELAPSED}s"
+./scripts/grafana-annotate.sh deploy "Deployed ${NEW_TAG:0:7} in ${ELAPSED}s${DEPLOY_NOTE:+: $DEPLOY_NOTE}" || true
