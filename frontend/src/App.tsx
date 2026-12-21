@@ -472,68 +472,115 @@ function MyTickets({ tickets, events, time, show, selected, select }: { tickets:
   </main>
 }
 
-const serviceRows = [
-  ['Gateway', 'HTTPS, routing and limits'], ['Website', 'The pages you see'], ['Sign-in', 'Accounts and login'],
-  ['Booking · replica 1', 'Restarted 4 min ago, healthy now'], ['Booking · replica 2', 'Took all traffic during the restart'],
-  ['Database', 'Events, seats and tickets'], ['Cache', 'Fast event lists'],
+// System status page (NET-08, FR-UI-07). Every 15 s it checks each service
+// through the gateway and shows up, degraded or down. Bars and percentages
+// come from the checks made while this page is open (no stored history yet).
+const HISTORY_LENGTH = 30
+const POLL_MS = 15000
+
+type Check = { key: string; label: string; description: string; endpoint: string | null }
+const checks: Check[] = [
+  { key: 'gateway', label: 'Gateway', description: 'HTTPS, routing and limits', endpoint: '/nginx-health' },
+  { key: 'website', label: 'Website', description: 'The pages you see', endpoint: '/' },
+  { key: 'auth', label: 'Sign-in', description: 'Accounts and login', endpoint: '/api/auth/health' },
+  { key: 'event1', label: 'Booking · replica 1', description: 'Events, seats and tickets', endpoint: '/api/health/event-1' },
+  { key: 'event2', label: 'Booking · replica 2', description: 'Events, seats and tickets', endpoint: '/api/health/event-2' },
+  { key: 'database', label: 'Database', description: 'No live check yet', endpoint: null },
+  { key: 'cache', label: 'Cache', description: 'No live check yet', endpoint: null },
 ]
-const activityRows = [
-  ['14:02', 'Booking replica 1 stopped. Traffic moved to replica 2. It was back in 12 seconds, with no failed bookings.'],
-  ['13:50', 'New version a1c9e2f released, one replica at a time. No downtime.'],
-  ['11:15', 'A release was stopped by the security scan. Nothing reached the server.'],
-]
+const stateText: Record<ServiceHealth['status'], string> = { up: 'Working', degraded: 'Slow', down: 'Down' }
+
+type Activity = { when: string; text: string }
+const clock = (withSeconds: boolean) => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}) })
+
+// Overall state: booking is degraded with one replica down and down with both.
+// Sign-in, the gateway or the website being down is a disruption.
+function overallState(latest: Record<string, ServiceHealth>): ServiceHealth['status'] | null {
+  const live = checks.filter(c => c.endpoint).map(c => latest[c.key])
+  if (live.some(r => !r)) return null
+  const e1 = latest.event1.status, e2 = latest.event2.status
+  if (e1 === 'down' && e2 === 'down') return 'down'
+  if (['gateway', 'website', 'auth'].some(k => latest[k].status === 'down')) return 'down'
+  return live.every(r => r.status === 'up') ? 'up' : 'degraded'
+}
 
 const restartTone = 'border border-muted bg-[repeating-linear-gradient(135deg,#fff_0px,#fff_2px,#686868_2px,#686868_4px)]'
 
 function Status() {
-  const [liveHealth, setLiveHealth] = useState<ServiceHealth[] | null>(null)
+  const [history, setHistory] = useState<Record<string, ServiceHealth[]>>({})
+  const [activity, setActivity] = useState<Activity[]>([])
+  const [lastCheck, setLastCheck] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
+    let previous: Record<string, ServiceHealth['status']> = {}
     async function poll() {
-      const results = await Promise.all([
-        checkServiceHealth('Auth service', '/api/auth/health'),
-        checkServiceHealth('Event service', '/api/events/health'),
-        checkServiceHealth('Gateway', '/api/events?page=1&size=1'),
-      ])
-      if (active) setLiveHealth(results)
+      const live = checks.filter((c): c is Check & { endpoint: string } => c.endpoint !== null)
+      const results = await Promise.all(live.map(c => checkServiceHealth(c.label, c.endpoint)))
+      if (!active) return
+      const when = clock(false)
+      const changes: Activity[] = []
+      live.forEach((c, i) => {
+        const now = results[i].status, before = previous[c.key]
+        if (before === undefined) return
+        if (now !== before) changes.push({ when, text: now === 'up' ? `${c.label} is working again.` : `${c.label} is ${stateText[now].toLowerCase()}.` })
+      })
+      if (Object.keys(previous).length === 0) changes.push({ when, text: 'Live checks started. The page checks every service every 15 seconds.' })
+      previous = Object.fromEntries(live.map((c, i) => [c.key, results[i].status]))
+      setHistory(h => Object.fromEntries(live.map((c, i) => [c.key, [...(h[c.key] ?? []), results[i]].slice(-HISTORY_LENGTH)])))
+      if (changes.length) setActivity(a => [...changes.reverse(), ...a].slice(0, 8))
+      setLastCheck(clock(true))
     }
     poll()
-    const timer = window.setInterval(poll, 15000)
+    const timer = window.setInterval(poll, POLL_MS)
     return () => { active = false; window.clearInterval(timer) }
   }, [])
 
-  const allUp = liveHealth ? liveHealth.every(s => s.status === 'up') : true
-  const anyDown = liveHealth ? liveHealth.some(s => s.status === 'down') : false
-  const headline = anyDown ? 'Service disruption detected' : allUp ? 'All systems working' : 'Some services degraded'
-  const statusSubtitle = liveHealth
-    ? `Live health check · ${liveHealth.map(s => `${s.name}: ${s.status}`).join(' · ')}`
-    : 'Checking live services every 15 s'
+  const latest = Object.fromEntries(Object.entries(history).map(([k, h]) => [k, h[h.length - 1]]))
+  const overall = overallState(latest)
+  const headline = overall === null ? 'Checking services' : overall === 'down' ? 'Service disruption detected' : overall === 'degraded' ? 'Some services degraded' : 'All systems working'
+  const statusSubtitle = overall === null
+    ? 'Checking live services every 15 s'
+    : `Live health check · ${checks.filter(c => c.endpoint).map(c => `${c.label}: ${stateText[latest[c.key].status].toLowerCase()}`).join(' · ')}`
+
+  const allChecks = Object.values(history).flat()
+  const passed = allChecks.length ? Math.round(100 * allChecks.filter(r => r.status === 'up').length / allChecks.length) : null
+  const gatewayMs = latest.gateway?.latencyMs
+  const stats = [
+    ['Checks passed while open', passed === null ? '–' : `${passed}%`],
+    ['Last check', lastCheck ?? '–'],
+    ['Gateway response time', gatewayMs === undefined ? '–' : `${gatewayMs} ms`],
+  ]
 
   return <main className="mx-auto w-[calc(100%-32px)] max-w-[896px] space-y-7 pt-8 pb-16 sm:w-[calc(100%-64px)] sm:pt-12">
     <header className="relative isolate space-y-5 overflow-hidden rounded-[14px] bg-ink p-6 text-paper sm:p-8">
       <SignalArtwork mode="wave" className="absolute top-1/2 right-[-12%] -z-20 w-[min(100%,660px)] -translate-y-1/2 opacity-90" />
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-linear-to-r from-ink from-20% via-ink/80 to-transparent" />
       <IndexLabel dark>Service status</IndexLabel>
-      <div className="flex items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded border border-white/30"><Asset name="status" /></div><h1 className={`${strong} text-[clamp(34px,6.5vw,64px)] leading-none tracking-[-.065em]`}>{headline}</h1></div>
+      <div className="flex items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded border border-white/30"><Asset name="status" /></div><h1 aria-live="polite" className={`${strong} text-[clamp(34px,6.5vw,64px)] leading-none tracking-[-.065em]`}>{headline}</h1></div>
       <p className="font-mono text-sm text-silver">{statusSubtitle}</p>
     </header>
-    <dl className="grid gap-3 sm:grid-cols-3">{[['Uptime, last 30 days', '99.98%'], ['Last release', '12 min ago'], ['Bad sign-in tries blocked today', '1,204']].map(([label, value], index) => <div key={label} className={`${surface} space-y-3 p-5`}><div aria-hidden="true" className="flex items-center justify-between border-b border-edge pb-2 font-mono text-xs text-rust"><span>0{index + 1}</span><span>+</span></div><dt className="text-sm text-muted">{label}</dt><dd className={`${mono} text-[clamp(23px,3.4vw,38px)] tracking-[-.07em]`}>{value}</dd></div>)}</dl>
+    <dl className="grid gap-3 sm:grid-cols-3">{stats.map(([label, value], index) => <div key={label} className={`${surface} space-y-3 p-5`}><div aria-hidden="true" className="flex items-center justify-between border-b border-edge pb-2 font-mono text-xs text-rust"><span>0{index + 1}</span><span>+</span></div><dt className="text-sm text-muted">{label}</dt><dd className={`${mono} text-[clamp(23px,3.4vw,38px)] tracking-[-.07em]`}>{value}</dd></div>)}</dl>
     <section className={surface} aria-labelledby="services-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-[18px] sm:px-6"><h2 id="services-heading" className={`${strong} text-[15px]`}>Services</h2><div className="flex gap-4 text-xs text-muted">{[['Working', 'bg-ink'], ['Restarted', restartTone]].map(([label, color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={`size-2.5 rounded-[2px] ${color}`} />{label}</span>)}</div></div>
-      <ul className="divide-y divide-track">{serviceRows.map(([label, description], index) => {
-        const restarted = index === 3
-        return <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(100px,300px)_64px] sm:gap-x-6 sm:px-6">
-          <div className="space-y-0.5"><h3 className={`${medium} text-[15px]`}>{label}</h3><p className={`text-sm ${restarted ? 'text-rust' : 'text-muted'}`}>{description}</p></div>
-          <div role="img" aria-label={restarted ? '30 days: 28 days working, 2 days with a restart' : '30 days working'} className="col-span-2 row-start-2 flex h-5 gap-[3px] sm:col-span-1 sm:row-auto sm:h-7">{Array.from({ length: 30 }, (_, day) => <span aria-hidden="true" key={day} className={`min-w-0 flex-1 rounded-[2px] ${restarted && (day === 10 || day === 28) ? restartTone : 'bg-ink'}`} />)}</div>
-          <p className="row-start-1 text-right font-mono text-sm text-copy sm:row-auto">{restarted ? '99.96%' : '100%'}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-[18px] sm:px-6"><h2 id="services-heading" className={`${strong} text-[15px]`}>Services</h2><div className="flex gap-4 text-xs text-muted">{[['Working', 'bg-ink'], ['Slow or down', restartTone], ['Not checked', 'bg-track']].map(([label, color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={`size-2.5 rounded-[2px] ${color}`} />{label}</span>)}</div></div>
+      <ul className="divide-y divide-track">{checks.map(c => {
+        const h = history[c.key] ?? []
+        const now = h[h.length - 1]
+        const problem = now !== undefined && now.status !== 'up'
+        const pct = h.length ? `${Math.round(100 * h.filter(r => r.status === 'up').length / h.length)}%` : '–'
+        const bars = Array.from({ length: HISTORY_LENGTH }, (_, i) => h[i - (HISTORY_LENGTH - h.length)])
+        const description = c.endpoint === null ? c.description : now === undefined ? 'Checking…' : now.status === 'up' ? c.description : `${stateText[now.status]} now`
+        return <li key={c.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(100px,300px)_64px] sm:gap-x-6 sm:px-6">
+          <div className="space-y-0.5"><h3 className={`${medium} text-[15px]`}>{c.label}</h3><p className={`text-sm ${problem ? 'text-rust' : 'text-muted'}`}>{description}</p></div>
+          <div role="img" aria-label={c.endpoint === null ? 'Not checked' : `Last ${h.length} checks: ${h.filter(r => r.status === 'up').length} working`} className="col-span-2 row-start-2 flex h-5 gap-[3px] sm:col-span-1 sm:row-auto sm:h-7">{bars.map((r, i) => <span aria-hidden="true" key={i} className={`min-w-0 flex-1 rounded-[2px] ${r === undefined ? 'bg-track' : r.status === 'up' ? 'bg-ink' : restartTone}`} />)}</div>
+          <p className="col-start-2 row-start-1 text-right font-mono text-sm text-copy sm:col-start-auto sm:row-auto">{pct}</p>
         </li>
       })}</ul>
-      <div className="grid border-t border-track px-4 pt-2.5 pb-3.5 sm:grid-cols-[minmax(0,1fr)_minmax(100px,300px)_64px] sm:gap-6 sm:px-6"><div className="flex justify-between font-mono text-[11px] text-muted sm:col-start-2"><span>30 days ago</span><span>Today</span></div></div>
+      <div className="grid border-t border-track px-4 pt-2.5 pb-3.5 sm:grid-cols-[minmax(0,1fr)_minmax(100px,300px)_64px] sm:gap-6 sm:px-6"><div className="flex justify-between font-mono text-[11px] text-muted sm:col-start-2"><span>Last 30 checks</span><span>Now</span></div></div>
     </section>
     <section className={surface} aria-labelledby="activity-heading">
       <h2 id="activity-heading" className={`${strong} border-b border-rule px-4 py-[18px] text-[15px] sm:px-6`}>Recent activity</h2>
-      <ul className="divide-y divide-track">{activityRows.map(([when, text]) => <li key={when} className="flex items-start gap-4 px-4 py-4 sm:gap-5 sm:px-6"><time className="w-12 shrink-0 font-mono text-[13px] text-muted">{when}</time><p className="text-sm leading-[21px] text-copy">{text}</p></li>)}</ul>
+      <ul className="divide-y divide-track">{activity.length ? activity.map((a, i) => <li key={`${a.when}-${i}`} className="flex items-start gap-4 px-4 py-4 sm:gap-5 sm:px-6"><time className="w-12 shrink-0 font-mono text-[13px] text-muted">{a.when}</time><p className="text-sm leading-[21px] text-copy">{a.text}</p></li>) : <li className="px-4 py-4 text-sm text-muted sm:px-6">No changes yet.</li>}</ul>
     </section>
   </main>
 }
