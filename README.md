@@ -143,6 +143,7 @@ If a cloud VM turns up: run `scripts/vm-setup.sh` on it, add the secrets listed 
 | `/api/auth/login` | auth:8000 | 5 requests per second per IP, burst 10, then **429** |
 | `/api/auth/` (other) | auth:8000 | |
 | `/api/events`, `/api/tickets/` | event-1 and event-2, round robin | 3 failures = replica skipped for 30 s; a failed request is retried once on the other replica (a booking is never sent twice) |
+| `/api/health/event-1`, `/api/health/event-2` | only that replica's `/health` | for the status page (NET-08): 200 when that replica is up, 503 when it is down; no retry on the other replica |
 | `/grafana/` | grafana:3001 | only from this machine and private networks (10/8, 172.16/12, 192.168/16) |
 | any `.../metrics` | blocked (404) | Prometheus scrapes the services directly on `internal_net` |
 
