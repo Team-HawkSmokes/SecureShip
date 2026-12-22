@@ -431,7 +431,17 @@ function TicketPass({ ticket, event }: { ticket: Ticket; event: EventData }) {
   const [error, setError] = useState(false)
   useEffect(() => {
     let active = true
-    toDataURL(ticket.qr || ticket.code, { width: 352, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b0b0b', light: '#ffffff' } }).then(source => { if (active) setQr(source) }, () => { if (active) setError(true) })
+    setError(false)
+    // The event service already returns the finished QR as a PNG data URL
+    // (FR-TKT-02). Show it as it is: encoding that image text again would make
+    // the QR scan to ~1,000 characters of image data instead of the ticket code.
+    // Only a well-formed PNG data URL is used; otherwise the QR is generated
+    // here from the ticket code.
+    if (ticket.qr && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(ticket.qr)) {
+      setQr(ticket.qr)
+      return () => { active = false }
+    }
+    toDataURL(ticket.code, { width: 352, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b0b0b', light: '#ffffff' } }).then(source => { if (active) setQr(source) }, () => { if (active) setError(true) })
     return () => { active = false }
   }, [ticket.code, ticket.qr])
   return <article className={`${surface} w-full max-w-[520px] overflow-hidden text-left`}>
