@@ -1,0 +1,10 @@
+Gateway overhead test: 3 rounds x 500 requests per path (after 50 warm-up requests)
+  round 1 done
+  round 2 done
+  round 3 done
+
+Path                        median ms     p95 ms    count
+Direct to event-1                0.36       0.79     1500
+Through gateway (HTTPS)          0.66       0.98     1500
+
+Gateway overhead (median): 0.30 ms -> PASS (limit 5 ms, NFR-PERF-04)
