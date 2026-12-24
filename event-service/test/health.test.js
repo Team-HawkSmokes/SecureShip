@@ -1,7 +1,9 @@
 // Uses only Node's built-in test runner and fetch: no extra dependencies.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const app = require('../src/app');
+const { createApp } = require('../src/app');
+// CI's fast HTTP smoke test uses a stub; npm run race verifies real PostgreSQL.
+const app = createApp({ db: { query: async () => ({ rows: [{ total: 2, items: [{ id: '1' }] }] }) } });
 
 let server;
 let base;
