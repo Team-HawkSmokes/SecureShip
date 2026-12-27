@@ -6,7 +6,7 @@ import type {
   ServiceHealth,
   TicketItem,
   User,
-} from '@/types/api'
+} from '../types/api'
 
 let authToken: string | null = null
 
@@ -26,6 +26,7 @@ export function clearToken(): void {
  * Plain-language error messages per FRS §5.
  */
 export const API_ERROR_MESSAGES: Record<string, string> = {
+  NOT_IMPLEMENTED: 'This feature is not available from the backend yet. Please try again later.',
   UNAUTHORIZED: 'Please log in to continue.',
   INVALID_CREDENTIALS: 'Email or password is incorrect.',
   FORBIDDEN: 'You do not have permission to do this.',
@@ -68,6 +69,10 @@ export function resolveErrorMessage(status: number, body?: ApiErrorBody): { code
     return { code: 'PAYLOAD_TOO_LARGE', message: API_ERROR_MESSAGES.PAYLOAD_TOO_LARGE }
   }
 
+  if (status === 501) return { code: 'NOT_IMPLEMENTED', message: API_ERROR_MESSAGES.NOT_IMPLEMENTED }
+  if (status === 401) return { code: 'UNAUTHORIZED', message: API_ERROR_MESSAGES.UNAUTHORIZED }
+  if (status === 403) return { code: 'FORBIDDEN', message: API_ERROR_MESSAGES.FORBIDDEN }
+
   const code = body?.error || (status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_ERROR')
   if (code === 'VALIDATION_ERROR' && body?.message) {
     return { code, message: body.message }
@@ -100,11 +105,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
 
   if (!response.ok) {
+    if (response.status === 401 && authToken) {
+      clearToken()
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('secureship:session-expired'))
+    }
     const { code, message } = resolveErrorMessage(response.status, body)
     throw new ApiError(response.status, code, message, body?.field)
   }
 
-  return (body ?? (await response.json())) as T
+  if (!body) throw new ApiError(response.status, 'INVALID_RESPONSE', 'The service returned an invalid response. Please try again.')
+  return body as T
 }
 
 export const authApi = {

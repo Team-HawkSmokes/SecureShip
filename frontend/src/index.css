@@ -12,18 +12,20 @@
   --font-semibold-face: 'Geist:SemiBold', sans-serif;
   --font-mono: 'Geist Mono:Regular', monospace;
   --font-mono-medium: 'Geist Mono:Medium', monospace;
-  --color-paper: #ffffff;
-  --color-ink: #0b0b0b;
-  --color-muted: #585858;
-  --color-copy: #373737;
-  --color-rule: #e9e9e9;
-  --color-edge: #d4d4d4;
-  --color-track: #f3f3f3;
-  --color-chip: #f6f6f6;
-  --color-accent: #a3a3a3;
-  --color-rust: #343434;
-  --color-peach: #f0f0f0;
-  --color-silver: #d7d7d7;
+  --color-paper: #f8f7f4;
+  --color-ink: #20221f;
+  --color-muted: #63645f;
+  --color-copy: #42443e;
+  --color-rule: #efeee9;
+  --color-edge: #e0dfd7;
+  --color-track: #f0efe9;
+  --color-chip: #ffffff;
+  --color-accent: #f1b38e;
+  --color-rust: #a34025;
+  --color-peach: #faeee4;
+  --color-silver: #d8d9d0;
+  --color-success: #326044;
+  --color-success-soft: #eaf2e9;
 }
 
 @layer base {
@@ -50,4 +52,45 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+/* UI details stay in the stylesheet to preserve the gateway's strict CSP. */
+.skip-link {
+  position: fixed;
+  left: 1rem;
+  top: 1rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  border-radius: .75rem;
+  background: var(--color-ink);
+  color: white;
+  padding: .875rem 1.25rem;
+}
+.skip-link:focus { transform: translateY(0); }
+.event-hero::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--color-accent), transparent 75%);
+}
+.event-card::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--color-rust);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.event-card:hover::after, .event-card:focus-visible::after { opacity: 1; }
+.loading-skeleton {
+  background: linear-gradient(100deg, var(--color-track) 30%, #e7e6de 50%, var(--color-track) 70%);
+  background-size: 220% 100%;
+  animation: skeleton-shimmer 1.8s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .success-emblem { animation: arrival 350ms ease-out both; }
+  @keyframes arrival { from { opacity: 0; transform: translateY(6px) scale(.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
 }
