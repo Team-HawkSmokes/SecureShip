@@ -71,6 +71,13 @@ services:
     <<: *app-defaults
     image: timberio/vector:0.64.0-alpine
     user: "65534:65534"   # nobody: it only reads the log and serves metrics
+    # Vector keeps its read position in /tmp (see data_dir in
+    # monitoring/nginx-log-exporter.yaml). Keep it in memory, so it resets
+    # together with the in-memory log volume. Otherwise, after a Docker
+    # restart, the new log file gets the same inode as the old one and
+    # Vector waits at the old position, so the 429 panel shows no data.
+    tmpfs:
+      - /tmp
     volumes:
       - nginxlogs:/var/log/nginx-metrics:ro
       - ./monitoring/nginx-log-exporter.yaml:/etc/vector/vector.yaml:ro
