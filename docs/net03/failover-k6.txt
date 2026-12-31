@@ -1,0 +1,50 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+     execution: local
+        script: /scripts/deploy-downtime.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 50 max VUs, 2m0s max duration (incl. graceful stop):
+              * steady: 20.00 iterations/s for 1m30s (maxVUs: 20-50, gracefulStop: 30s)
+
+  █ THRESHOLDS 
+
+    http_req_duration
+    ✓ 'p(95)<500' p(95)=12.8ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1800    18.223715/s
+    checks_succeeded...: 100.00% 1800 out of 1800
+    checks_failed......: 0.00%   0 out of 1800
+
+    ✓ status is 200
+
+    CUSTOM
+    served_by......................: 1800   18.223715/s
+
+    HTTP
+    http_req_duration..............: avg=11.23ms min=1.91ms med=9.89ms  max=514.05ms p(90)=11.99ms p(95)=12.8ms 
+      { expected_response:true }...: avg=11.23ms min=1.91ms med=9.89ms  max=514.05ms p(90)=11.99ms p(95)=12.8ms 
+    http_req_failed................: 0.00%  0 out of 1800
+    http_reqs......................: 1800   18.223715/s
+
+    EXECUTION
+    iteration_duration.............: avg=11.95ms min=2.04ms med=10.62ms max=514.6ms  p(90)=12.83ms p(95)=13.86ms
+    iterations.....................: 1800   18.223715/s
+    vus............................: 0      min=0         max=4 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 995 kB 10 kB/s
+    data_sent......................: 100 kB 1.0 kB/s
+
+steady ✓ [ 100% ] 00/20 VUs  1m30s  20.00 iters/s
