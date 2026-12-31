@@ -65,7 +65,7 @@ describe('event integration', () => {
   })
   it.each([
     ['network failure', () => Promise.reject(new TypeError('Failed to fetch')), /Unable to reach/],
-    ['501', () => json({ error: 'NOT_IMPLEMENTED' }, 501), /not available from the backend/],
+    ['501', () => json({ error: 'NOT_IMPLEMENTED' }, 501), /not available yet/],
     ['sold out', () => json({ error: 'SOLD_OUT' }, 409), /sold out/],
   ])('shows %s without inventing a ticket and allows retry', async (_, failure, message) => {
     book = failure
@@ -101,7 +101,7 @@ describe('event integration', () => {
       fireEvent.change(within(dialog).getByLabelText(name), { target: { value } })
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create event' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/not available from the backend/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not available yet/)
     expect(screen.queryByText('Event created.')).toBeNull()
     const call = fetcher.mock.calls.find(([url, init]) => url === '/api/events' && init?.method === 'POST')!
     expect(Object.keys(JSON.parse(String(call[1]?.body))).sort()).toEqual(['capacity', 'description', 'starts_at', 'title', 'venue'])
@@ -180,5 +180,13 @@ describe('event integration', () => {
     await screen.findByRole('alert')
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByText('Last Seat Show')
+  })
+})
+describe('routing', () => {
+  it('shows "Page not found" for a link that is not a page, not "Event not found"', async () => {
+    window.location.hash = '/nothing'
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /Page not found/ })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /Event not found/ })).toBeNull()
   })
 })

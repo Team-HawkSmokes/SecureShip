@@ -26,7 +26,7 @@ export function clearToken(): void {
  * Plain-language error messages per FRS §5.
  */
 export const API_ERROR_MESSAGES: Record<string, string> = {
-  NOT_IMPLEMENTED: 'This feature is not available from the backend yet. Please try again later.',
+  NOT_IMPLEMENTED: 'This feature is not available yet. Please try again later.',
   UNAUTHORIZED: 'Please log in to continue.',
   INVALID_CREDENTIALS: 'Email or password is incorrect.',
   FORBIDDEN: 'You do not have permission to do this.',
@@ -175,12 +175,17 @@ export const ticketsApi = {
   },
 }
 
-export async function checkServiceHealth(name: string, endpoint: string): Promise<ServiceHealth> {
+/**
+ * upStatuses: other status codes that also mean "working". The sign-in check
+ * asks /api/auth/me without a token: 401 means login is running, while 501
+ * means the service is up but login is not built, so it shows as limited.
+ */
+export async function checkServiceHealth(name: string, endpoint: string, upStatuses: number[] = []): Promise<ServiceHealth> {
   const started = performance.now()
   try {
     const res = await fetch(endpoint, { cache: 'no-store' })
     const latencyMs = Math.round(performance.now() - started)
-    if (res.ok) {
+    if (res.ok || upStatuses.includes(res.status)) {
       return { name, endpoint, status: latencyMs > 1500 ? 'degraded' : 'up', latencyMs }
     }
     // 502, 503 and 504 come from the gateway when the service does not answer.

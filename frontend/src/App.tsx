@@ -503,17 +503,18 @@ function MyTickets({ tickets, events, time, show, selected, select }: { tickets:
 const HISTORY_LENGTH = 30
 const POLL_MS = 15000
 
-type Check = { key: string; label: string; description: string; endpoint: string | null }
+type Check = { key: string; label: string; description: string; endpoint: string | null; upStatuses?: number[] }
 const checks: Check[] = [
   { key: 'gateway', label: 'Gateway', description: 'HTTPS, routing and limits', endpoint: '/nginx-health' },
   { key: 'website', label: 'Website', description: 'The pages you see', endpoint: '/' },
-  { key: 'auth', label: 'Sign-in', description: 'Accounts and login', endpoint: '/api/auth/health' },
+  // /api/auth/me, not /health: it shows whether login itself works (401 without a token), not only that the service runs.
+  { key: 'auth', label: 'Sign-in', description: 'Accounts and login', endpoint: '/api/auth/me', upStatuses: [401] },
   { key: 'event1', label: 'Booking · replica 1', description: 'Events, seats and tickets', endpoint: '/api/health/event-1' },
   { key: 'event2', label: 'Booking · replica 2', description: 'Events, seats and tickets', endpoint: '/api/health/event-2' },
   { key: 'database', label: 'Database', description: 'No live check yet', endpoint: null },
   { key: 'cache', label: 'Cache', description: 'No live check yet', endpoint: null },
 ]
-const stateText: Record<ServiceHealth['status'], string> = { up: 'Working', degraded: 'Slow', down: 'Down' }
+const stateText: Record<ServiceHealth['status'], string> = { up: 'Working', degraded: 'Limited', down: 'Down' }
 
 type Activity = { when: string; text: string }
 const clock = (withSeconds: boolean) => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}) })
@@ -541,7 +542,7 @@ function Status() {
     let previous: Record<string, ServiceHealth['status']> = {}
     async function poll() {
       const live = checks.filter((c): c is Check & { endpoint: string } => c.endpoint !== null)
-      const results = await Promise.all(live.map(c => checkServiceHealth(c.label, c.endpoint)))
+      const results = await Promise.all(live.map(c => checkServiceHealth(c.label, c.endpoint, c.upStatuses)))
       if (!active) return
       const when = clock(false)
       const changes: Activity[] = []
@@ -587,7 +588,7 @@ function Status() {
     </header>
     <dl className="grid gap-3 sm:grid-cols-3">{stats.map(([label, value], index) => <div key={label} className={`${surface} space-y-3 p-5`}><div aria-hidden="true" className="flex items-center justify-between border-b border-edge pb-2 font-mono text-xs text-rust"><span>0{index + 1}</span><span>+</span></div><dt className="text-sm text-muted">{label}</dt><dd className={`${mono} text-[clamp(23px,3.4vw,38px)] tracking-[-.07em]`}>{value}</dd></div>)}</dl>
     <section className={surface} aria-labelledby="services-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-[18px] sm:px-6"><h2 id="services-heading" className={`${strong} text-[15px]`}>Services</h2><div className="flex gap-4 text-xs text-muted">{[['Working', 'bg-ink'], ['Slow or down', restartTone], ['Not checked', 'bg-track']].map(([label, color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={`size-2.5 rounded-[2px] ${color}`} />{label}</span>)}</div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-[18px] sm:px-6"><h2 id="services-heading" className={`${strong} text-[15px]`}>Services</h2><div className="flex gap-4 text-xs text-muted">{[['Working', 'bg-ink'], ['Limited or down', restartTone], ['Not checked', 'bg-track']].map(([label, color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={`size-2.5 rounded-[2px] ${color}`} />{label}</span>)}</div></div>
       <ul className="divide-y divide-track">{checks.map(c => {
         const h = history[c.key] ?? []
         const now = h[h.length - 1]
@@ -856,7 +857,7 @@ export default function App() {
       : page === 'tickets' ? <MyTickets tickets={mine} events={events} time={time} show={setModal} selected={past} select={setPast} />
       : page === 'status' ? <Status />
       : page === 'admin' && user?.role === 'admin' ? <AdminEvents events={events} user={user} reload={loadEvents} />
-      : <main id="main-content" className={`${narrow} space-y-5 py-12`}><Heading title={page === 'admin' ? 'Access restricted' : page === 'booked' ? 'Ticket not found' : 'Event not found'} description={page === 'admin' ? 'You do not have permission to manage events.' : page === 'booked' ? 'This ticket could not be found in your account.' : 'This event could not be found.'} /><Button secondary onClick={() => go('/events')}>Back to events</Button></main>}
+      : <main id="main-content" className={`${narrow} space-y-5 py-12`}><Heading title={page === 'admin' ? 'Access restricted' : page === 'booked' ? 'Ticket not found' : page === 'event' ? 'Event not found' : 'Page not found'} description={page === 'admin' ? 'You do not have permission to manage events.' : page === 'booked' ? 'This ticket could not be found in your account.' : page === 'event' ? 'This event could not be found.' : 'This page does not exist. Check the link or go back to the events.'} /><Button secondary onClick={() => go('/events')}>Back to events</Button></main>}
     <PageFooter />
     {modal === 'account' && user && <Modal title="Your account" onClose={closeModal}>
       <div className="space-y-1"><p className={`${medium} text-[17px]`}>{user.name}</p><p className="wrap-break-word text-sm text-muted">{user.email} · {user.role === 'admin' ? 'Administrator' : 'Student'}</p></div>
