@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiFetch, clearToken, eventsApi, getToken, setToken } from './api'
+import { apiFetch, checkServiceHealth, clearToken, eventsApi, getToken, setToken } from './api'
 import { requireRole, singleFlight } from './eventActions'
 
 afterEach(() => { clearToken(); vi.unstubAllGlobals() })
@@ -33,4 +33,15 @@ it('denies anonymous/student admin actions and admin student actions', () => {
   expect(() => requireRole({ role: 'student' }, 'admin')).toThrow()
   expect(() => requireRole({ role: 'admin' }, 'student')).toThrow()
   expect(() => requireRole({ role: 'admin' }, 'admin')).not.toThrow()
+})
+it('counts extra status codes as working only when asked (status page sign-in check)', async () => {
+  const answer = (status: number) => vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })))
+  answer(401)
+  await expect(checkServiceHealth('Sign-in', '/api/auth/me', [401])).resolves.toMatchObject({ status: 'up' })
+  answer(501)
+  await expect(checkServiceHealth('Sign-in', '/api/auth/me', [401])).resolves.toMatchObject({ status: 'degraded' })
+  answer(502)
+  await expect(checkServiceHealth('Sign-in', '/api/auth/me', [401])).resolves.toMatchObject({ status: 'down' })
+  answer(401)
+  await expect(checkServiceHealth('Website', '/')).resolves.toMatchObject({ status: 'degraded' })
 })

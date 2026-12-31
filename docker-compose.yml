@@ -54,7 +54,7 @@ services:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/certs:/etc/nginx/certs:ro
       - nginxlogs:/var/log/nginx-metrics
-    networks: [public_net, internal_net]
+    networks: [public_net, internal_net, tunnel_net]
     depends_on:
       certs:    { condition: service_completed_successfully }
       frontend: { condition: service_healthy }
@@ -64,6 +64,29 @@ services:
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health"]
       <<: *http-healthcheck
+
+  # Optional public demo link (Cloudflare Quick Tunnel). Not started by a plain
+  # "docker compose up": start it with
+  #   docker compose --profile tunnel up -d tunnel
+  #   docker compose logs tunnel        (shows the https://...trycloudflare.com link)
+  # It opens an outgoing connection to Cloudflare, so no port is published and
+  # the port scan (NET-06) still shows only 80 and 443. Cloudflare gives the
+  # link a real certificate; the tunnel talks to nginx over HTTPS inside Docker
+  # (our certificate is self-signed, hence --no-tls-verify on that hop only).
+  # Its fixed address is the one nginx trusts for the visitor's IP (nginx.conf).
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--no-tls-verify", "--url", "https://nginx:443"]
+    networks:
+      tunnel_net:
+        ipv4_address: 172.31.255.10
+    depends_on:
+      nginx: { condition: service_healthy }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 
   # Reads the gateway's metrics log and serves nginx_requests_total for
   # Prometheus (NET-07). Internal network only, no published ports.
@@ -223,6 +246,12 @@ networks:
   internal_net:
     internal: true
   egress_net: {}
+  # Only nginx and the optional tunnel service. A fixed subnet, so nginx can
+  # trust exactly the tunnel's address (172.31.255.10) in gateway/nginx.conf.
+  tunnel_net:
+    ipam:
+      config:
+        - subnet: 172.31.255.0/28
 
 volumes:
   pgdata: {}
